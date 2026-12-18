@@ -178,6 +178,13 @@ PURGE_THRESHOLD=95
 
 MAX_FILES_SPECIES=50
 
+## LOG_NON_BIRDS=1 logs the model's non-bird labels (frogs, insects, mammals,
+## dogs, engines, people and other sounds; see avian/nonbird.txt). They skip the
+## location filter, and the human privacy filter is turned off. Their clips from
+## the last 7 days are also capped at MAX_FILES_SPECIES (newest kept).
+
+LOG_NON_BIRDS=1
+
 ################################################################################
 #--------------------------------  Defaults  ----------------------------------#
 ################################################################################

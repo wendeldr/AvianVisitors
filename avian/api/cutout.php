@@ -26,7 +26,7 @@ if ($sci === '') {
 }
 // Binomial / trinomial pattern. Rejects path-traversal payloads and
 // junk before any filesystem or upstream lookup.
-if (!preg_match('/\A[A-Z][A-Za-z-]{1,39}(?: [a-z][A-Za-z-]{1,39}){1,3}\z/D', $sci)) {
+if (!preg_match('/\A[A-Z][A-Za-z-]{1,39}(?: [a-z][A-Za-z-]{1,39}){0,3}\z/D', $sci)) {
     http_response_code(400);
     echo 'invalid sci';
     exit;

@@ -1,0 +1,102 @@
+# kind|label in the BirdNET model|common name
+sound|Dog|Dog
+sound|Engine|Engine
+sound|Environmental|Environmental
+sound|Fireworks|Fireworks
+sound|Gun|Gun
+sound|Human non-vocal|Human non-vocal
+sound|Human vocal|Human vocal
+sound|Human whistle|Human whistle
+sound|Noise|Noise
+sound|Power tools|Power tools
+sound|Siren|Siren
+mammal|Alouatta pigra|Mexican Black Howler Monkey
+mammal|Canis latrans|Coyote
+mammal|Canis lupus|Gray Wolf
+mammal|Odocoileus virginianus|White-tailed Deer
+mammal|Sciurus carolinensis|Eastern Gray Squirrel
+mammal|Tamias striatus|Eastern Chipmunk
+mammal|Tamiasciurus hudsonicus|Red Squirrel
+frog|Acris crepitans|Northern Cricket Frog
+frog|Acris gryllus|Southern Cricket Frog
+frog|Anaxyrus americanus|American Toad
+frog|Anaxyrus canorus|Yosemite Toad
+frog|Anaxyrus cognatus|Great Plains Toad
+frog|Anaxyrus fowleri|Fowler's Toad
+frog|Anaxyrus houstonensis|Houston Toad
+frog|Anaxyrus microscaphus|Arizona Toad
+frog|Anaxyrus quercicus|Oak Toad
+frog|Anaxyrus speciosus|Texas Toad
+frog|Anaxyrus terrestris|Southern Toad
+frog|Anaxyrus woodhousii|Woodhouse's Toad
+frog|Dryophytes andersonii|Pine Barrens Treefrog
+frog|Dryophytes arenicolor|Canyon Treefrog
+frog|Dryophytes avivoca|Bird-voiced Treefrog
+frog|Dryophytes chrysoscelis|Cope's Gray Treefrog
+frog|Dryophytes cinereus|Green Treefrog
+frog|Dryophytes femoralis|Pine Woods Treefrog
+frog|Dryophytes gratiosus|Barking Treefrog
+frog|Dryophytes squirellus|Squirrel Treefrog
+frog|Dryophytes versicolor|Gray Treefrog
+frog|Eleutherodactylus planirostris|Greenhouse Frog
+frog|Gastrophryne carolinensis|Eastern Narrow-mouthed Toad
+frog|Gastrophryne olivacea|Great Plains Narrow-mouthed Toad
+frog|Hyliola regilla|Pacific Chorus Frog
+frog|Incilius valliceps|Gulf Coast Toad
+frog|Lithobates catesbeianus|American Bullfrog
+frog|Lithobates clamitans|Green Frog
+frog|Lithobates palustris|Pickerel Frog
+frog|Lithobates sylvaticus|Wood Frog
+frog|Pseudacris brimleyi|Brimley's Chorus Frog
+frog|Pseudacris clarkii|Spotted Chorus Frog
+frog|Pseudacris crucifer|Spring Peeper
+frog|Pseudacris feriarum|Upland Chorus Frog
+frog|Pseudacris nigrita|Southern Chorus Frog
+frog|Pseudacris ocularis|Little Grass Frog
+frog|Pseudacris ornata|Ornate Chorus Frog
+frog|Pseudacris streckeri|Strecker's Chorus Frog
+frog|Pseudacris triseriata|Striped Chorus Frog
+frog|Scaphiopus couchii|Couch's Spadefoot
+frog|Spea bombifrons|Plains Spadefoot
+insect|Allonemobius allardi|Allard's Ground Cricket
+insect|Allonemobius tinnulus|Tinkling Ground Cricket
+insect|Allonemobius walkeri|Walker's Ground Cricket
+insect|Amblycorypha alexanderi|Clicker Round-winged Katydid
+insect|Amblycorypha longinicta|Common Virtuoso Katydid
+insect|Amblycorypha oblongifolia|Oblong-winged Katydid
+insect|Amblycorypha rotundifolia|Rattler Round-winged Katydid
+insect|Anaxipha exigua|Say's Trig
+insect|Apis mellifera|Honey Bee
+insect|Atlanticus testaceus|Protean Shieldback
+insect|Conocephalus brevipennis|Short-winged Meadow Katydid
+insect|Conocephalus fasciatus|Slender Meadow Katydid
+insect|Cyrtoxipha columbiana|Columbian Trig
+insect|Eunemobius carolinus|Carolina Ground Cricket
+insect|Eunemobius confusus|Confused Ground Cricket
+insect|Gryllus assimilis|Jamaican Field Cricket
+insect|Gryllus fultoni|Southern Wood Cricket
+insect|Gryllus pennsylvanicus|Fall Field Cricket
+insect|Gryllus rubens|Southeastern Field Cricket
+insect|Microcentrum rhombifolium|Greater Angle-wing
+insect|Miogryllus saussurei|Eastern Striped Cricket
+insect|Neoconocephalus bivocatus|False Robust Conehead
+insect|Neoconocephalus ensiger|Sword-bearing Conehead
+insect|Neoconocephalus retusus|Round-tipped Conehead
+insect|Neoconocephalus robustus|Robust Conehead
+insect|Neonemobius cubensis|Cuban Ground Cricket
+insect|Oecanthus celerinictus|Fast-calling Tree Cricket
+insect|Oecanthus exclamationis|Davis's Tree Cricket
+insect|Oecanthus fultoni|Snowy Tree Cricket
+insect|Oecanthus nigricornis|Blackhorned Tree Cricket
+insect|Oecanthus niveus|Narrow-winged Tree Cricket
+insect|Oecanthus pini|Pine Tree Cricket
+insect|Oecanthus quadripunctatus|Four-spotted Tree Cricket
+insect|Orchelimum agile|Agile Meadow Katydid
+insect|Orchelimum concinnum|Stripe-faced Meadow Katydid
+insect|Orchelimum pulchellum|Handsome Meadow Katydid
+insect|Orocharis saltator|Jumping Bush Cricket
+insect|Phyllopalpus pulchellus|Handsome Trig
+insect|Pterophylla camellifolia|Common True Katydid
+insect|Scudderia curvicauda|Curve-tailed Bush Katydid
+insect|Scudderia furcata|Fork-tailed Bush Katydid
+insect|Scudderia texensis|Texas Bush Katydid

@@ -75,3 +75,32 @@ while read -r species; do
         -not -name "*.png" | wc -l)) remaining" || echo "failed ($?)"
 # rm to be changed to touch or echo if you want to test without deletion
 done <<<"$sanitized_names"
+
+# AvianVisitors: non-birds (frogs, insects, mammals, sounds) can be logged far
+# more often than birds, so their last-7-days clips are also capped: keep the
+# newest $max_files_species per kind. Older clips were handled above (most
+# confident kept), so a non-bird keeps at most 2 x $max_files_species clips.
+nonbird_list="$HOME/BirdNET-Pi/avian/nonbird.txt"
+if [[ -f "$nonbird_list" && "${LOG_NON_BIRDS:-0}" == "1" ]]; then
+    in_list=$(grep -v '^#' "$nonbird_list" | cut -d'|' -f2 | sed "s/'/''/g; s/.*/'&'/" | paste -sd, -)
+    nonbird_names=$(sqlite3 -readonly "$HOME"/BirdNET-Pi/scripts/birds.db \
+        "SELECT DISTINCT Com_Name FROM detections WHERE Sci_Name IN ($in_list);" |
+        tr ' ' '_' | tr -d "'" | grep '[[:alnum:]]' | sed 's/_*$//')
+    recent_dates=()
+    for i in 7 6 5 4 3 2 1 0; do recent_dates+=("$(date -d "-$i$dateformat" '+%Y-%m-%d')"); done
+    while read -r species; do
+        [[ -n "$species" ]] || continue
+        echo -n "$species (last 7 days) : "
+        touch temp
+        for d in "${recent_dates[@]}"; do
+            [[ -d "$d/$species" ]] && find "$d/$species" -type f -name "*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*.*" -not -name "*.png"
+        done |
+            grep -vFf "$HOME/BirdNET-Pi/scripts/disk_check_exclude.txt" |
+            awk -F/ '{n=split($NF,a,"-"); print $1 " " a[n] "\t" $0}' |
+            sort -r | cut -f2- |
+            tail -n +"$((max_files_species + 1))" |
+            sed 'p; s/\(\.[^.]*\)$/\1.png/' |
+            awk 'BEGIN{print "temp"} {print}' |
+            xargs -d '\n' sudo rm -f && echo "success" || echo "failed ($?)"
+    done <<<"$nonbird_names"
+fi

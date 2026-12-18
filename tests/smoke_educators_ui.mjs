@@ -59,6 +59,7 @@ vm.runInContext([
   functionSource('educatorScopeId'),
   functionSource('educatorRequestScopeId'),
   functionSource('appendEducatorScope'),
+  'var speciesKind = "bird";',
   functionSource('birdApiUrl'),
   functionSource('mediaApiUrl'),
 ].join('\n'), scopeContext);
@@ -126,6 +127,7 @@ vm.runInContext([
   functionSource('educatorScopeId'),
   functionSource('educatorRequestScopeId'),
   functionSource('appendEducatorScope'),
+  'var speciesKind = "bird";',
   functionSource('birdApiUrl'),
   functionSource('educatorScopeLabel'),
   functionSource('applyEducatorScope'),
@@ -922,6 +924,7 @@ const transactionContext = {
   recomputeDerived() {},
   renderTimeIndependent() { scopedRenderCommits += 1; },
   pollDrawn: {},
+  speciesKind: 'bird',
   __audioActiveStop: null,
   renderHourly() {},
   updateStatsDateNav() {},

@@ -288,6 +288,27 @@
   .slider button:hover { color: var(--ink); }
   .slider button[aria-current="true"] { color: var(--ink); }
 
+  /* Birds / Other - bottom right, same recessed track as the view slider.
+     On phones it sits just above the slider so the two never overlap. */
+  .kind-pick {
+    position: fixed; right: 28px; bottom: 28px; z-index: 30;
+    display: inline-flex; align-items: center; gap: 0; padding: 4px;
+    min-height: 40px; box-sizing: border-box;
+    background: var(--paper-2); border-radius: 999px; box-shadow: var(--recess);
+  }
+  .kind-pick button {
+    background: transparent; border: 0; color: var(--ink-soft);
+    font: 10px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.18em;
+    padding: 11px 16px; border-radius: 999px; cursor: pointer; text-transform: uppercase;
+    transition: color 200ms ease; position: relative; z-index: 1;
+  }
+  .kind-pick button:hover, .kind-pick button[aria-current="true"] { color: var(--ink); }
+  body.educator-scoped .kind-pick { display: none; }
+  @media (max-width: 900px) {
+    .kind-pick { right: 12px; bottom: calc(28px + 40px + 10px + env(safe-area-inset-bottom, 0px)); min-height: 34px; }
+    .kind-pick button { padding: 8px 12px; letter-spacing: .1em; }
+  }
+
   /* Shared sliding pill - JS animates transform and width to the
      active button's position. The pill is the only element with the
      raised-paper look; buttons just toggle their text colour. */

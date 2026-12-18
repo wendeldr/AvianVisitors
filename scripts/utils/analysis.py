@@ -23,6 +23,27 @@ def loadCustomSpeciesList(path):
     return species_list
 
 
+NONBIRD_LIST = os.path.join(os.path.dirname(__file__), '..', '..', 'avian', 'nonbird.txt')
+
+
+def log_non_birds(conf=None):
+    conf = conf or get_settings()
+    return str(conf['LOG_NON_BIRDS'] if 'LOG_NON_BIRDS' in conf else '0').strip().strip('"') == '1'
+
+
+def loadNonBirdList(path=NONBIRD_LIST):
+    """Scientific names of the model's non-bird labels (frogs, insects,
+    mammals and sounds), from avian/nonbird.txt (kind|label|common)."""
+    names = []
+    if os.path.isfile(path):
+        with open(path) as f:
+            for line in f:
+                parts = line.strip().split('|')
+                if len(parts) >= 2 and not line.startswith('#'):
+                    names.append(parts[1])
+    return names
+
+
 def splitSignal(sig, rate, overlap, seconds=3.0, minlen=1.5):
     # Split signal with overlap
     sig_splits = []
@@ -89,6 +110,10 @@ def analyzeAudioData(chunks, overlap, lat, lon, week):
 
 def filter_humans(predictions):
     conf = get_settings()
+    if log_non_birds(conf):
+        # Non-birds (people included) are logged on purpose: keep every
+        # chunk, exactly as an unmatched chunk is kept below.
+        return [prediction[:10] for prediction in predictions]
     priv_thresh = conf.getfloat('PRIVACY_THRESHOLD')
     human_cutoff = max(10, int(6000 * priv_thresh / 100.0))
     log.debug("HUMAN-CUTOFF AT: %d", human_cutoff)
@@ -143,6 +168,9 @@ def run_analysis(file):
     whitelist_list = loadCustomSpeciesList(os.path.expanduser("~/BirdNET-Pi/whitelist_species_list.txt"))
 
     conf = get_settings()
+    if log_non_birds(conf):
+        # The location filter only knows bird ranges; let non-birds past it.
+        whitelist_list = whitelist_list + loadNonBirdList()
     model = load_global_model()
     names = get_language(conf['DATABASE_LANG'])
 

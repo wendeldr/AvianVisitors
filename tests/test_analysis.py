@@ -197,3 +197,25 @@ class TestFilterHumans(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestLogNonBirds(unittest.TestCase):
+
+    @patch('scripts.utils.helpers._load_settings')
+    def test_humans_kept_when_logging_non_birds(self, mock_load_settings):
+        settings = Settings.with_defaults()
+        settings['LOG_NON_BIRDS'] = '1'
+        mock_load_settings.return_value = settings
+        detections = [
+            [('Bird_A', 0.9)],
+            [('Human vocal', 0.95), ('Bird_B', 0.2)],
+            [('Bird_C', 0.8)],
+        ]
+        self.assertEqual(filter_humans(detections), detections)
+
+    def test_non_bird_list(self):
+        from scripts.utils.analysis import loadNonBirdList
+        names = loadNonBirdList()
+        self.assertEqual(len(names), 101)
+        for name in ('Dog', 'Human vocal', 'Lithobates catesbeianus', 'Canis latrans'):
+            self.assertIn(name, names)

@@ -505,7 +505,10 @@ if ($sci === '') {
     echo json_encode(['error' => 'sci required']);
     exit;
 }
-if (!preg_match('/^[A-Za-z]{2,40}(?:[ ][a-z]{2,40}){1,3}$/', $sci)) {
+// One word is allowed for the model's sound labels (Dog, Siren); those and
+// "Human non-vocal" only ever get their saved About text.
+$soundLabel = !preg_match('/^[A-Za-z]{2,40}(?:[ ][a-z]{2,40}){1,3}$/', $sci);
+if ($soundLabel && !preg_match('/^[A-Z][a-z]{1,39}(?:[ ][a-z][a-z-]{1,39}){0,2}$/', $sci)) {
     http_response_code(400);
     echo json_encode(['error' => 'invalid sci']);
     exit;
@@ -530,6 +533,12 @@ if (is_file($aboutFile)) {
         ]);
         exit;
     }
+}
+
+if ($soundLabel) {
+    http_response_code(404);
+    echo json_encode(['error' => 'no saved text']);
+    exit;
 }
 
 $ua = getenv('AV_USER_AGENT') ?: 'AvianVisitors/1.0 (+https://github.com/Twarner491/AvianVisitors)';

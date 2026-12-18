@@ -375,8 +375,22 @@
     if (!validEducatorScopeKey(scopeId)) return url;
     return url + (url.indexOf('?') === -1 ? '?' : '&') + 'edu=' + encodeURIComponent(scopeId);
   }
+  // Birds or everything else the model hears (frogs, insects, mammals and
+  // sounds). Every visit opens on birds; bird.local/#nonbird opens on the
+  // others, and the choice holds for this tab only.
+  var KIND_KEY = 'bird:kind';
+  var speciesKind = (function () {
+    if (location.hash === '#nonbird') return 'other';
+    if (location.hash === '#birds') return 'bird';
+    try { return sessionStorage.getItem(KIND_KEY) === 'other' ? 'other' : 'bird'; } catch (e) { return 'bird'; }
+  })();
+  var SOUND_LABELS = {
+    'Dog': 1, 'Engine': 1, 'Environmental': 1, 'Fireworks': 1, 'Gun': 1, 'Human non-vocal': 1,
+    'Human vocal': 1, 'Human whistle': 1, 'Noise': 1, 'Power tools': 1, 'Siren': 1
+  };
   function birdApiUrl(action, params, scopeId) {
     var url = './avian/api/birdnet-api.php?action=' + encodeURIComponent(action);
+    if (speciesKind === 'other' && action !== 'species') url += '&kind=other';
     Object.keys(params || {}).forEach(function (key) {
       var value = params[key];
       if (value === undefined || value === null || value === '') return;
@@ -909,7 +923,7 @@
   }
   function syncArtPick() {
     if (!artPick) return;
-    artPick.hidden = tablesReady && !ART_OFFERED.harper;
+    artPick.hidden = (tablesReady && !ART_OFFERED.harper) || speciesKind === 'other';
     artPick.querySelectorAll('button').forEach(function (button) {
       button.setAttribute('aria-current', button.dataset.art === artStyle() ? 'true' : 'false');
     });
@@ -1346,7 +1360,8 @@
   }
 
   function wantedArt(offered) {
-    if (offered.harper && artStyle() === 'harper') return offered.harper;
+    // Non-birds only have Harper pictures.
+    if (offered.harper && (artStyle() === 'harper' || speciesKind === 'other')) return offered.harper;
     return offered.holiday || null;
   }
 
@@ -1383,7 +1398,9 @@
     if (art) {
       ART = { tag: art.art, keys: Object.create(null) };
       Object.keys(art.dims).forEach(function (key) {
-        if (!DIMS[key]) return;
+        // Everyday species, plus the Harper-only non-birds (holiday art
+        // never adds one).
+        if (!DIMS[key] && !(/^harper-/.test(art.art) && art.masks && art.masks[key])) return;
         DIMS[key] = art.dims[key];
         MASKS[key] = art.masks[key];
         ART.keys[key] = true;
@@ -6050,6 +6067,7 @@
     'Tyto alba': 'American_barn_owl'
   };
   function wikiUrl(sci) {
+    if (SOUND_LABELS[sci]) return '';
     // A few scientific names lead Wikipedia to the Old World bird; send these
     // to the North American one instead (same articles the About text uses).
     var page = WIKI_PAGE_FIX[sci] || sci.replace(/ /g, '_');
@@ -7128,7 +7146,9 @@
     recent.forEach(function (s) { winBySci[s.sci] = +s.n; recentBySci[s.sci] = s; });
 
     if (!lifelist.length) {
-      showAtlasEmpty('No birds detected yet.',
+      if (speciesKind === 'other') showAtlasEmpty('Nothing but birds so far.',
+        'Frogs, insects, mammals and other sounds show up here as they are heard.');
+      else showAtlasEmpty('No birds detected yet.',
         'The atlas fills up as BirdNET-Pi identifies new species.');
       return;
     }
@@ -7247,7 +7267,7 @@
           + '<button type="button" class="chip play" data-action="play" aria-label="play recording">'
           + ICON_PLAY + '<span>Play</span>'
           + '</button>'
-          + '<a class="chip ext" href="' + escHtml(birdWiki) + '" target="_blank" rel="noopener" aria-label="Wikipedia">Wiki</a>'
+          + (birdWiki ? '<a class="chip ext" href="' + escHtml(birdWiki) + '" target="_blank" rel="noopener" aria-label="Wikipedia">Wiki</a>' : '')
           + (birdEbird ? '<a class="chip ext" href="' + escHtml(birdEbird) + '" target="_blank" rel="noopener" aria-label="eBird">eBird</a>' : '')
           + (birdAab ? '<a class="chip ext" href="' + escHtml(birdAab) + '" target="_blank" rel="noopener" aria-label="All About Birds">Cornell</a>' : '')
           + '</div>'
@@ -7442,9 +7462,10 @@
     // never reverts to a different window.
     var forHours = educatorScopeId() ? 1000000 : currentHours;
     var request = educatorScopeRequest();
+    var kindAtStart = speciesKind;
     return scopedFetchJson('recent', { hours: forHours }, request)
       .then(function (j) {
-        if (request.generation !== educatorScopeGeneration
+        if (request.generation !== educatorScopeGeneration || kindAtStart !== speciesKind
           || forHours !== (educatorScopeId() ? 1000000 : currentHours)) return; // window or scope changed mid-flight
         if (typeof j.site_name === 'string') applySiteName(j.site_name);
         DATA.recent = j; renderWindowDependent(animate);
@@ -7470,13 +7491,14 @@
     var liveStats = hourlyDate === null || !!educatorScopeId();
     var transactional = educatorDataLoading || !!request.scopeId;
     var calendarNeeded = !DATA.calendar;
+    var kindAtStart = speciesKind;
     function tolerate(fetching) {
       return transactional ? fetching : fetching.catch(function () { return null; });
     }
     var recent = scopedFetchJson('recent', { hours: forHours }, request).then(function (data) {
       if (!data || !Array.isArray(data.species)) throw new Error('invalid recent detections');
       if (!window.__avianFrameCapture && !transactional && request.generation === educatorScopeGeneration
-        && !educatorScopeId() && forHours === currentHours) {
+        && !educatorScopeId() && forHours === currentHours && kindAtStart === speciesKind) {
         DATA.recent = data;
         if (typeof data.site_name === 'string') applySiteName(data.site_name);
         if (!pollUnchanged('collage', animate, [data.species])) renderCollageFromData(animate);
@@ -7493,6 +7515,7 @@
       liveStats ? tolerate(scopedFetchJson('hourly', {}, request)) : Promise.resolve(null),
       calendarNeeded ? tolerate(scopedFetchJson('calendar', {}, request)) : Promise.resolve(null),
     ]).then(function (parts) {
+      if (kindAtStart !== speciesKind) return; // switched Birds/Other mid-flight
       if (!educatorBatchIsCurrent(parts, request)) {
         if (request.generation === educatorScopeGeneration) setTimeout(function () { refreshAll(animate); }, 0);
         return;
@@ -7555,6 +7578,46 @@
   // populates; until then the page sits with empty histograms + lists.
   // animate=true so the collage blooms in on first load.
   refreshAll(true);
+
+  // ---- Birds / Other switch (bottom right) ----
+  var kindPick = document.getElementById('kindPick');
+  function syncKindPick() {
+    document.body.classList.toggle('kind-other', speciesKind === 'other');
+    if (!kindPick) return;
+    kindPick.querySelectorAll('button').forEach(function (button) {
+      button.setAttribute('aria-current', button.dataset.kind === speciesKind ? 'true' : 'false');
+    });
+    syncPill(kindPick);
+  }
+  function setSpeciesKind(kind) {
+    kind = kind === 'other' ? 'other' : 'bird';
+    try { sessionStorage.setItem(KIND_KEY, kind); } catch (e) { }
+    if (kind === speciesKind) { syncKindPick(); return; }
+    var artBefore = wantedArt(ART_OFFERED);
+    speciesKind = kind;
+    syncKindPick();
+    syncArtPick();
+    if (typeof closePostcard === 'function' && activePostcardSci) {
+      try { closePostcard(); } catch (e) { }
+    }
+    Object.keys(DATA).forEach(function (key) { DATA[key] = null; });
+    pollDrawn = {};
+    if (wantedArt(ART_OFFERED) !== artBefore) refreshArtStyle();
+    refreshAll(true);
+  }
+  if (kindPick) kindPick.addEventListener('click', function (ev) {
+    var button = ev.target.closest('button');
+    if (button) setSpeciesKind(button.dataset.kind);
+  });
+  function syncKindHash() {
+    var asked = location.hash === '#nonbird' ? 'other' : (location.hash === '#birds' ? 'bird' : '');
+    if (!asked) return;
+    if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+    setSpeciesKind(asked);
+  }
+  syncKindPick();
+  syncKindHash();
+  window.addEventListener('hashchange', syncKindHash);
 
   // Hook into the window picker so the data refetches on change. Pass
   // animate=true so the collage blooms (the silent poll passes nothing).
@@ -11262,7 +11325,11 @@
     document.getElementById('modalWhenLine').textContent = 'Loading...';
     document.getElementById('modalWhenChart').innerHTML = '';
     document.getElementById('modalWhenRange').textContent = '';
-    document.getElementById('modalWiki').href = wikiUrl(sci);
+    var wikiLink = document.getElementById('modalWiki');
+    var wikiHref = wikiUrl(sci);
+    wikiLink.hidden = !wikiHref;
+    if (wikiHref) wikiLink.href = wikiHref;
+    else wikiLink.removeAttribute('href');
     renderTraits(sci);
     var ebirdLink = document.getElementById('modalEbird');
     var ebirdHref = ebirdUrl(sci);

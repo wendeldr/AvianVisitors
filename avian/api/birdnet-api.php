@@ -122,6 +122,41 @@ function stationSunTimes(SQLite3 $db, string $confPath): ?array {
     return $out;
 }
 
+function nonBirdNames(): array {
+    $names = [];
+    $lines = @file(dirname(__DIR__) . '/nonbird.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    foreach ($lines ?: [] as $line) {
+        if ($line[0] === '#') continue;
+        $parts = explode('|', $line);
+        if (isset($parts[1]) && $parts[1] !== '') $names[] = $parts[1];
+    }
+    return $names;
+}
+
+// Narrow the temp `detections` view/table (made by
+// educator_scope_detection_table) to birds or to non-birds, so every query
+// below sees only that kind.
+function applySpeciesKind(SQLite3 $db, string $kind): void {
+    $db->exec('CREATE TEMP TABLE IF NOT EXISTS avian_nonbird(sci TEXT PRIMARY KEY)');
+    $db->exec('DELETE FROM temp.avian_nonbird');
+    $insert = $db->prepare('INSERT OR IGNORE INTO temp.avian_nonbird(sci) VALUES (:s)');
+    foreach (nonBirdNames() as $name) {
+        $insert->bindValue(':s', $name, SQLITE3_TEXT);
+        $insert->execute()->finalize();
+        $insert->reset();
+    }
+    $test = $kind === 'other' ? 'IN' : 'NOT IN';
+    $type = $db->querySingle("SELECT type FROM sqlite_temp_master WHERE name='detections' LIMIT 1");
+    if ($type === 'view') {
+        $db->exec('DROP VIEW temp.detections');
+        $db->exec('CREATE TEMP VIEW detections AS SELECT d.rowid AS detection_id,d.* FROM main.detections d '
+            . "WHERE d.Sci_Name $test (SELECT sci FROM temp.avian_nonbird)");
+    } elseif ($type === 'table') {
+        $keep = $kind === 'other' ? 'NOT IN' : 'IN';
+        $db->exec("DELETE FROM temp.detections WHERE Sci_Name $keep (SELECT sci FROM temp.avian_nonbird)");
+    }
+}
+
 function recentWindow(
     SQLite3 $db,
     int $hours,
@@ -176,6 +211,9 @@ $educatorSavedRequest = educator_saved_scope_requested($_GET);
 $educatorPublicCapability = $educatorSavedRequest;
 $educatorIncludePrivateScope = $educatorDirectRequest && !$educatorSavedRequest;
 $action = $_GET['action'] ?? 'stats';
+// Birds by default; kind=other shows only the model's non-bird labels
+// (frogs, insects, mammals and sounds listed in avian/nonbird.txt).
+$speciesKind = (($_GET['kind'] ?? '') === 'other') ? 'other' : 'bird';
 $educatorScopeProbe = is_string($action) && $action === 'scope-probe';
 
 $db = null;
@@ -235,7 +273,11 @@ try {
     $educatorProbePayload = $educatorScopeProbe
         ? educator_scope_probe($db, $educatorScope)
         : null;
-    if (!$educatorScopeProbe) educator_scope_detection_table($db, $educatorScope);
+    if (!$educatorScopeProbe) {
+        educator_scope_detection_table($db, $educatorScope);
+        // One species is looked up by name whatever its kind.
+        if ($action !== 'species') applySpeciesKind($db, $speciesKind);
+    }
 } catch (Throwable $e) {
     if ($db instanceof SQLite3) {
         try { $db->exec('ROLLBACK'); } catch (Throwable $ignored) {}

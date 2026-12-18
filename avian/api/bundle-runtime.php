@@ -75,7 +75,7 @@ function avian_bundle_revision_valid(string $value): bool {
 
 function avian_bundle_slug_valid(string $value): bool {
     return strlen($value) <= AVIAN_BUNDLE_SCIENTIFIC_SLUG_MAX
-        && preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)+\z/D', $value) === 1;
+        && preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/D', $value) === 1;
 }
 
 /** @return array{status:string,id:string,version:string,revision:string,included:bool,name:string}|null */
