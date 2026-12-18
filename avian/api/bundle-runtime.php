@@ -807,6 +807,10 @@ function avian_bundle_read_table(array $active, string $kind): ?array {
         !empty($active['included']) ? null : avian_bundle_root(),
         !empty($active['included'])
     );
+    return avian_bundle_validated_table($table, $kind);
+}
+
+function avian_bundle_validated_table(?array $table, string $kind): ?array {
     if ($table === null || count($table) > AVIAN_BUNDLE_MAX_OBJECTS) return null;
     foreach ($table as $key => $value) {
         $base = preg_replace('/-(?:[2-9]|[12][0-9]|3[0-2])$/', '', (string)$key);
@@ -833,6 +837,101 @@ function avian_bundle_read_table(array $active, string $kind): ?array {
         }
     }
     return $table;
+}
+
+// ---- Art laid over the included Woodblock ----
+// harper:  the owner's Charley Harper style birds, which each visitor can pick.
+// holiday: Christmas Woodblock birds, December 1 through 31 on the station's
+//          own calendar.
+// Each set lives outside the repo with its own illustrations, dims.json and
+// masks.json, and replaces only the birds it covers. A set that is not
+// installed is never announced, and the station shows its usual art.
+const AVIAN_ART_SETS = [
+    'harper' => ['AVIAN_HARPER_ROOT', '/var/lib/avian-visitors/harper-style'],
+    'holiday' => ['AVIAN_HOLIDAY_ROOT', '/var/lib/avian-visitors/holiday-woodblock'],
+];
+
+function avian_art_root(string $set): string {
+    [$variable, $default] = AVIAN_ART_SETS[$set];
+    $configured = getenv($variable);
+    return is_string($configured) && $configured !== '' && $configured[0] === '/'
+        ? rtrim($configured, '/') : $default;
+}
+
+/** The station's local month. PHP's own default timezone is UTC on a stock Pi. */
+function avian_station_month(): int {
+    $names = [getenv('AVIAN_STATION_TIMEZONE')];
+    $link = @readlink('/etc/localtime');
+    if (is_string($link) && ($at = strpos($link, 'zoneinfo/')) !== false) {
+        $names[] = substr($link, $at + 9);
+    }
+    $zone = new DateTimeZone(date_default_timezone_get());
+    foreach ($names as $name) {
+        if (!is_string($name) || $name === '') continue;
+        try {
+            $zone = new DateTimeZone($name);
+            break;
+        } catch (Throwable $error) {
+            continue;
+        }
+    }
+    $now = getenv('AVIAN_HOLIDAY_NOW');
+    try {
+        $date = new DateTimeImmutable(is_string($now) && $now !== '' ? $now : 'now');
+    } catch (Throwable $error) {
+        return 0;
+    }
+    return (int)$date->setTimezone($zone)->format('n');
+}
+
+/** @return list<string> "<set>-<revision>" for every set on offer right now. */
+function avian_art_tags(array $active): array {
+    if (empty($active['included'])) return [];
+    $tags = [];
+    foreach (array_keys(AVIAN_ART_SETS) as $set) {
+        if ($set === 'holiday' && avian_station_month() !== 12) continue;
+        $root = avian_art_root($set);
+        $dims = @hash_file('sha256', "$root/dims.json");
+        $masks = @hash_file('sha256', "$root/masks.json");
+        if (!is_string($dims) || !is_string($masks)) continue;
+        $tags[] = $set . '-' . substr(hash('sha256', $dims . $masks), 0, 16);
+    }
+    return $tags;
+}
+
+function avian_art_set_from_tag($tag): ?string {
+    return is_string($tag) && preg_match('/\A(harper|holiday)-[0-9a-f]{16}\z/D', $tag, $match) === 1
+        ? $match[1] : null;
+}
+
+/** @return array{dims:array,masks:array}|null */
+function avian_art_tables(string $set): ?array {
+    $root = avian_art_root($set);
+    $tables = [];
+    foreach (['dims', 'masks'] as $kind) {
+        $table = avian_bundle_validated_table(
+            avian_bundle_read_json("$root/$kind.json", AVIAN_BUNDLE_TABLE_MAX_BYTES, $root),
+            $kind
+        );
+        if (!$table) return null;
+        ksort($table, SORT_STRING);
+        $tables[$kind] = $table;
+    }
+    return array_keys($tables['dims']) === array_keys($tables['masks']) ? $tables : null;
+}
+
+function avian_art_png(string $set, string $slug, int $pose): ?string {
+    $path = avian_art_root($set) . "/illustrations/$slug" . ($pose === 1 ? '' : "-$pose") . '.png';
+    return is_file($path) && filesize($path) > 1024 ? $path : null;
+}
+
+/** The WebP copy of an illustration, if the browser takes WebP and the copy is current. */
+function avian_web_copy(string $png): ?string {
+    if (!str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'image/webp')) return null;
+    if (basename(dirname($png)) !== 'illustrations') return null;
+    $root = getenv('AVIAN_WEB_ART_ROOT') ?: '/var/lib/avian-visitors/web-art';
+    $copy = $root . '/' . basename(dirname($png, 2)) . '/' . basename($png, '.png') . '.webp';
+    return is_file($copy) && filesize($copy) > 0 && filemtime($copy) === filemtime($png) ? $copy : null;
 }
 
 function avian_bundle_png_dimensions(string $bytes): ?array {

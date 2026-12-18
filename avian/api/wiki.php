@@ -511,6 +511,27 @@ if (!preg_match('/^[A-Za-z]{2,40}(?:[ ][a-z]{2,40}){1,3}$/', $sci)) {
     exit;
 }
 
+// Short plain-language About text, written ahead of time from each bird's
+// Wikipedia article (adapted, CC BY-SA). When a bird has one it is served
+// as is and Wikipedia is not asked; other birds fall back to the live lead.
+$aboutFile = dirname(__DIR__) . '/about/' . str_replace(' ', '-', strtolower($sci)) . '.json';
+if (is_file($aboutFile)) {
+    $about = json_decode((string)@file_get_contents($aboutFile), true);
+    if (is_array($about) && !empty($about['paragraphs']) && is_array($about['paragraphs'])) {
+        $sourceUrl = isset($about['url']) && is_string($about['url'])
+            && str_starts_with($about['url'], 'https://en.wikipedia.org/wiki/') ? $about['url'] : null;
+        echo json_encode([
+            'extract'     => implode(' ', $about['paragraphs']),
+            'paragraphs'  => array_values($about['paragraphs']),
+            'distinctive' => isset($about['distinctive']) && is_string($about['distinctive']) ? $about['distinctive'] : null,
+            'thumbnail'   => null,
+            'title'       => $about['title'] ?? null,
+            'source'      => $sourceUrl ? ['name' => 'Wikipedia', 'url' => $sourceUrl, 'license' => 'CC BY-SA 4.0', 'adapted' => true] : null,
+        ]);
+        exit;
+    }
+}
+
 $ua = getenv('AV_USER_AGENT') ?: 'AvianVisitors/1.0 (+https://github.com/Twarner491/AvianVisitors)';
 $ctx = stream_context_create([
     'http' => ['header' => "User-Agent: $ua\r\n", 'timeout' => 8],

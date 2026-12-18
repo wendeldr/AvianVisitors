@@ -176,7 +176,7 @@ PURGE_THRESHOLD=95
 ## Files from the last 7 days, and files protected from purge, are not taken into
 ## account in this number
 
-MAX_FILES_SPECIES=0
+MAX_FILES_SPECIES=50
 
 ################################################################################
 #--------------------------------  Defaults  ----------------------------------#

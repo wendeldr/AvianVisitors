@@ -921,6 +921,8 @@ const transactionContext = {
   applySiteName() {},
   recomputeDerived() {},
   renderTimeIndependent() { scopedRenderCommits += 1; },
+  pollDrawn: {},
+  __audioActiveStop: null,
   renderHourly() {},
   updateStatsDateNav() {},
   renderCollageFromData() {},
@@ -936,6 +938,7 @@ vm.runInContext([
   functionSource('setEducatorDataLoading'),
   functionSource('resetScopedDataCaches'),
   functionSource('applyEducatorScope'),
+  functionSource('pollUnchanged'),
   functionSource('refreshAll'),
 ].join('\n'), transactionContext);
 transactionContext.applyEducatorScope({ id: c2, kind: 'capture', label: 'Scope B', revision: 1 }, { refresh: false });
@@ -1844,7 +1847,7 @@ function scrubNode(text = 'private') {
 for (const id of [
   'modalCommon', 'modalSci', 'modalRecCount', 'modalAllTime', 'modalFirstSeen',
   'modalFamily', 'modalGenus', 'modalSpecies', 'modalRarity', 'modalDesc',
-  'modalRecordings', 'modalImg', 'modalWiki', 'modalEbird', 'modalGenerate',
+  'modalRecordings', 'modalImg', 'modalWiki', 'modalEbird', 'modalAllAboutBirds', 'modalGenerate',
 ]) scrubNodes[id] = scrubNode();
 const scrubSlot = scrubNode();
 const scrubModal = scrubNode();
@@ -2733,7 +2736,6 @@ function displayModeContext({ admin = false, height = 800 } = {}) {
   const overlays = {
     menu: { hidden: 'true', getAttribute() { return this.hidden; } },
     postcard: { hidden: 'true', getAttribute() { return this.hidden; } },
-    about: { hidden: 'true', getAttribute() { return this.hidden; } },
   };
   const button = {
     disabled: false,
@@ -2782,7 +2784,7 @@ function displayModeContext({ admin = false, height = 800 } = {}) {
       getElementById(id) {
         return id === 'menu-dd' ? overlays.menu
           : id === 'postcard-modal' ? overlays.postcard
-            : id === 'about-modal' ? overlays.about : null;
+            : null;
       },
       querySelectorAll(selector) { assert.equal(selector, '[data-display-mode]'); return [button]; },
     },
@@ -2894,7 +2896,7 @@ mobileDisplay.requestDisplayMode(false);
 assert.equal(mobileHideTimer.cleared, true, 'turning Display Mode off cancels the sole touch timer');
 assert.equal(mobileDisplay.displayTouchHideTimer, null, 'disabled mode retains no timer handle');
 
-for (const kind of ['menu', 'postcard', 'about']) {
+for (const kind of ['menu', 'postcard']) {
   const overlayDisplay = displayModeContext();
   overlayDisplay.requestDisplayMode(true);
   overlayDisplay.overlays[kind].hidden = 'false';

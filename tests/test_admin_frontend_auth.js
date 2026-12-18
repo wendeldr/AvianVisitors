@@ -229,7 +229,7 @@ function activityHarness() {
 
 function generationHarness(accessState) {
   const status = deferred();
-  const button = { textContent: 'generate image', disabled: false, hidden: false };
+  const button = { textContent: 'Generate image', disabled: false, hidden: false };
   const context = {
     Promise: Promise,
     JSON: JSON,
@@ -333,7 +333,7 @@ async function main() {
   assert.deepStrictEqual(JSON.parse(JSON.stringify(generation.context.state())),
     { starts: 0, opened: 1 },
     'a locked postcard control opens the unlock surface without starting work');
-  assert.strictEqual(generation.button.textContent, 'unlock in menu to generate',
+  assert.strictEqual(generation.button.textContent, 'Unlock in menu to generate',
     'a locked postcard control keeps actionable recovery copy');
   assert.strictEqual(generation.button.disabled, false,
     'a locked postcard control is never wedged disabled');
@@ -344,7 +344,7 @@ async function main() {
   );
   await settle();
   generation.context.lockVisibleGenerateForAuth();
-  assert.strictEqual(generation.button.textContent, 'unlock in menu to check progress',
+  assert.strictEqual(generation.button.textContent, 'Unlock in menu to check progress',
     'locking during generation restores a progress-recovery action immediately');
   assert.strictEqual(generation.button.disabled, false,
     'locking during generation clears the disabled progress state');

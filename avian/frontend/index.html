@@ -14,7 +14,7 @@
 function systemTheme(){try{return window.matchMedia&&window.matchMedia(q).matches?'dark':'light';}catch(e){return'light';}}
 function preference(){try{var v=localStorage.getItem('bird:theme:v2');if(v==='auto'||v==='light'||v==='dark')return v;var old=localStorage.getItem('bird:theme');return old==='light'||old==='dark'?old:'auto';}catch(e){return'auto';}}
 var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemTheme());})();</script>
-  <link rel="stylesheet" href="./styles.css?v=r197">
+  <link rel="stylesheet" href="./styles.css?v=r212">
   <link rel="stylesheet" href="./bundles.css?v=r3">
   <link rel="stylesheet" href="./stamps.css?v=r355">
   <link rel="stylesheet" href="./stamp-batch-root.css?v=r254">
@@ -47,6 +47,17 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
     <button data-h="24"  type="button" aria-current="true">24H</button>
     <button data-h="168" type="button">7D</button>
     <button data-h="1000000" type="button">ALL</button>
+  </div>
+  <div class="window-pick" id="placePick" role="group" aria-label="Station">
+    <i class="seg-pill" aria-hidden="true"></i>
+    <button data-place="vevay" type="button" aria-current="true">Vevay</button>
+    <button data-place="milford" type="button">Milford</button>
+    <button data-place="all" type="button">All</button>
+  </div>
+  <div class="window-pick" id="artPick" role="group" aria-label="Bird art style">
+    <i class="seg-pill" aria-hidden="true"></i>
+    <button data-art="harper" type="button" title="Charley Harper style" aria-label="Charley Harper style" aria-current="true">Harper</button>
+    <button data-art="woodblock" type="button" title="Japanese Woodblock" aria-label="Japanese Woodblock">Woodblock</button>
   </div>
 </header>
 
@@ -89,9 +100,9 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
 
 <main class="stage">
   <header class="static-head">
-    <button type="button" class="pre" id="aboutLink" data-site-name>your birds</button>
     <h1 id="staticTitle">Heard Recently</h1>
   </header>
+  <p class="place-note" role="status">Milford isn&rsquo;t set up yet</p>
   <div class="views" id="views">
 
     <!-- ========== View 1 - Collage ========== -->
@@ -196,27 +207,27 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
             <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="7" cy="7" r="5.2"/><path d="M7 4 V7 L9.2 8.3"/>
             </svg>
-            <span class="tip">life list</span>
+            <span class="tip">Life list</span>
           </button>
           <button data-sort="family" type="button" aria-label="by family">
             <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
               <rect x="2" y="2" width="4.2" height="4.2" rx="0.8"/><rect x="7.8" y="2" width="4.2" height="4.2" rx="0.8"/>
               <rect x="2" y="7.8" width="4.2" height="4.2" rx="0.8"/><rect x="7.8" y="7.8" width="4.2" height="4.2" rx="0.8"/>
             </svg>
-            <span class="tip">by family</span>
+            <span class="tip">By family</span>
           </button>
           <button data-sort="alpha" type="button" aria-label="alphabetical">
             <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
               <path d="M2.4 11.5 L4 4.5 L5.6 11.5"/><path d="M2.9 9.2 H5.1"/>
               <path d="M8.2 11.5 V4.5 H10.4 a1.3 1.3 0 0 1 0 2.6 H8.2"/><path d="M8.2 7.1 H10.6 a1.5 1.5 0 0 1 0 3 H8.2"/>
             </svg>
-            <span class="tip">a &#8594; z</span>
+            <span class="tip">A &#8594; Z</span>
           </button>
           <button data-sort="count" type="button" aria-label="most heard">
             <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
               <path d="M2 12 V8"/><path d="M6 12 V5"/><path d="M10 12 V3"/>
             </svg>
-            <span class="tip">most heard</span>
+            <span class="tip">Most heard</span>
           </button>
         </div>
       </div>
@@ -246,19 +257,20 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
             <svg viewBox="0 0 640 512" fill="currentColor" aria-hidden="true">
               <path d="M456 0c-48.6 0-88 39.4-88 88l0 29.2L12.5 390.6c-14 10.8-16.6 30.9-5.9 44.9s30.9 16.6 44.9 5.9L126.1 384l133.1 0 46.6 113.1c5 12.3 19.1 18.1 31.3 13.1s18.1-19.1 13.1-31.3L311.1 384l40.9 0c1.1 0 2.1 0 3.2 0l46.6 113.2c5 12.3 19.1 18.1 31.3 13.1s18.1-19.1 13.1-31.3l-42-102C484.9 354.1 544 280 544 192l0-64 0-8 80.5-20.1c8.6-2.1 13.8-10.8 11.6-19.4C629 52 603.4 32 574 32l-50.1 0C507.7 12.5 483.3 0 456 0zm0 64a24 24 0 1 1 0 48 24 24 0 1 1 0-48z"/>
             </svg>
-            <span class="tip">perched</span>
+            <span class="tip">Perched</span>
           </button>
           <button type="button" data-pose="2" aria-label="in flight">
             <svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">
               <path d="M160.8 96.5c14 17 31 30.9 49.5 42.2c25.9 15.8 53.7 25.9 77.7 31.6l0-31.5C265.8 108.5 250 71.5 248.6 28c-.4-11.3-7.5-21.5-18.4-24.4c-7.6-2-15.8-.2-21 5.8c-13.3 15.4-32.7 44.6-48.4 87.2zM320 144l0 30.6s0 0 0 0l0 1.3s0 0 0 0l0 32.1c-60.8-5.1-185-43.8-219.3-157.2C97.4 40 87.9 32 76.6 32c-7.9 0-15.3 3.9-18.8 11C46.8 65.9 32 112.1 32 176c0 116.9 80.1 180.5 118.4 202.8L11.8 416.6C6.7 418 2.6 421.8 .9 426.8s-.8 10.6 2.3 14.8C21.7 466.2 77.3 512 160 512c3.6 0 7.2-1.2 10-3.5L245.6 448l74.4 0c88.4 0 160-71.6 160-160l0-160 29.9-44.9c1.3-2 2.1-4.4 2.1-6.8c0-6.8-5.5-12.3-12.3-12.3L400 64c-44.2 0-80 35.8-80 80zm80-16a16 16 0 1 1 0 32 16 16 0 1 1 0-32z"/>
             </svg>
-            <span class="tip">in flight</span>
+            <span class="tip">In flight</span>
           </button>
         </div>
-        <button id="modalGenerate" class="postcard-generate" type="button" aria-live="polite" aria-atomic="true" hidden>generate image</button>
+        <button id="modalGenerate" class="postcard-generate" type="button" aria-live="polite" aria-atomic="true" hidden>Generate image</button>
         <nav class="postcard-links" aria-label="External bird references">
           <a id="modalWiki" target="_blank" rel="noopener">Wikipedia <span aria-hidden="true">↗</span></a>
           <a id="modalEbird" target="_blank" rel="noopener">eBird <span aria-hidden="true">↗</span></a>
+          <a id="modalAllAboutBirds" target="_blank" rel="noopener">All About Birds <span aria-hidden="true">↗</span></a>
         </nav>
       </div>
     </section>
@@ -268,15 +280,27 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
         <div class="postcard-heading">
           <h2 id="modalCommon">-</h2>
           <span id="modalSci" hidden></span>
+          <ul class="postcard-traits" id="modalTraits" aria-label="At a glance" hidden></ul>
           <div class="postcard-stats" aria-label="Bird history">
-            <span><b id="modalAllTime">-</b> heard</span>
-            <span><b id="modalFirstSeen">-</b> first heard</span>
+            <span><b>Heard</b> <span id="modalAllTime">-</span></span>
+            <span><b>First heard</b> <span id="modalFirstSeen">-</span></span>
           </div>
         </div>
         <div class="postcard-stamp-slot" aria-label="selected stamp"></div>
       </header>
 
-      <details class="postcard-section postcard-about" name="postcard-info" open>
+      <details class="postcard-section postcard-when" name="postcard-info" open>
+        <summary>
+          <span>When heard</span>
+          <small id="modalWhenRange"></small>
+        </summary>
+        <div class="postcard-section-body">
+          <p class="when-line" id="modalWhenLine">Loading...</p>
+          <div class="when-chart" id="modalWhenChart" aria-hidden="true"></div>
+        </div>
+      </details>
+
+      <details class="postcard-section postcard-about" name="postcard-info">
         <summary>
           <span>About</span>
         </summary>
@@ -309,17 +333,6 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
 
     </section>
   </article>
-</div>
-
-<div id="about-modal" aria-hidden="true" role="dialog" aria-labelledby="aboutTitle">
-  <div class="modal-backdrop" data-close="1"></div>
-  <div class="about-card" role="document">
-    <button type="button" class="modal-close" data-close="1" aria-label="close">×</button>
-    <p class="about-eyebrow" data-site-name>your birds</p>
-    <h2 id="aboutTitle">The birds outside your window</h2>
-    <p class="about-body">A tiny microphone identifies every passing bird with Cornell's <a href="https://birdnet.cornell.edu/" target="_blank" rel="noopener">BirdNET</a>. Each species shows up as an illustration in the collage, sized by how often it's been heard.</p>
-    <button type="button" class="about-explore" data-close="1">explore the birds →</button>
-    </div>
 </div>
 
 <nav class="slider" id="slider" aria-label="View">
@@ -399,6 +412,6 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
   <script src="./stamp-batch-b.js?v=r318"></script>
 <script src="./stamp-batch-c.js?v=r235"></script>
 <script src="./bundle-ui.js?v=r13"></script>
-<script src="./apt.js?v=r245"></script>
+<script src="./apt.js?v=r270"></script>
 </body>
 </html>

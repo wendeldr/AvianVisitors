@@ -52,6 +52,7 @@ function harness(poses, included = false) {
   const pendingContent = new Promise(() => {});
   const context = vm.createContext({
     console, Promise, Object, Array, Number, JSON, encodeURIComponent,
+    ART: null,
     ACTIVE_BUNDLE: {
       id: included ? 'official-western-us-woodblock' : 'test-bundle',
       included, revision: included ? 'included-woodblock-v1' : manifest,
@@ -84,7 +85,8 @@ function harness(poses, included = false) {
     educatorSpeciesCacheAllowed() { return false; },
     scopedFetchJson() { return pendingContent; }, fetchJson() { return pendingContent; },
     resetPostcardPanels() {}, syncPill() {}, genBtnState() {},
-    wikiUrl() { return ''; }, ebirdUrl() { return ''; },
+    wikiUrl() { return ''; }, renderTraits() {}, ebirdUrl() { return ''; },
+    allAboutBirdsUrl(name) { return name === sci ? 'https://example.test/all-about-birds' : ''; },
     rememberedPostcardPose(name) { return preferences.get(name); },
     rememberPostcardPose(name, pose) { preferences.set(name, pose); },
     requestAnimationFrame(callback) { callback(); },
@@ -104,6 +106,8 @@ for (const included of [false, true]) {
   const h = harness([1, 2], included);
   await h.context.populatePostcard(sci);
   assert.equal(h.get('modalArtwork').getAttribute('data-art-state'), 'ready');
+  assert.equal(h.get('modalAllAboutBirds').hidden, false);
+  assert.equal(h.get('modalAllAboutBirds').href, 'https://example.test/all-about-birds');
   assert.equal(h.get('modalPoseToggle').getAttribute('data-unavailable'), null);
   assert.ok(h.requests.every(request => request.options.method === 'HEAD'));
   for (const pose of [1, 2, 1]) {
@@ -147,6 +151,13 @@ await oldProbe;
 const current = await race.context.postcardPoseAvailability(sci, race.buttons);
 assert.equal(current.find(result => result.pose === 2).ok, false,
   'a late probe from the previous bundle cannot overwrite current pose availability');
+
+const links = vm.runInNewContext(`(() => { ${source('  var ALL_ABOUT_BIRDS_PAGES = {', '  function wikiUrl(')}
+${source('  function allAboutBirdsUrl(', '  // Tiny inline icons')} return { pages: ALL_ABOUT_BIRDS_PAGES, url: allAboutBirdsUrl }; })()`);
+assert.equal(links.url('Poecile carolinensis'), 'https://www.allaboutbirds.org/guide/Carolina_Chickadee/overview');
+assert.equal(links.url('Accipiter gentilis'), 'https://www.allaboutbirds.org/guide/American_Goshawk/overview');
+assert.equal(links.url('Not a-bird'), '', 'a species without a page gets no link');
+assert.ok(Object.values(links.pages).every(page => /^[A-Z][A-Za-z_-]+$/.test(page)), 'page names need no URL escaping');
 
 console.log('Postcard bundle pose, toggle, and selection-race smokes passed.');
 

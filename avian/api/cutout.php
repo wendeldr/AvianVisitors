@@ -109,6 +109,12 @@ if ($artBundle['included']) {
 }
 
 function serve_png(string $path): void {
+    // Prefer the small copy made by scripts/web_art.py. Matching modified times
+    // mean it was made from this exact picture; otherwise send the original.
+    header('Vary: Accept');
+    $type = 'image/png';
+    $small = avian_web_copy($path);
+    if ($small !== null) [$path, $type] = [$small, 'image/webp'];
     $stream = @fopen($path, 'rb');
     $metadata = $stream === false ? false : fstat($stream);
     if ($metadata === false || ($metadata['mode'] & 0170000) !== 0100000
@@ -119,7 +125,7 @@ function serve_png(string $path): void {
         echo 'illustration could not be read';
         exit;
     }
-    header('Content-Type: image/png');
+    header('Content-Type: ' . $type);
     header('Cache-Control: public, max-age=86400');
     header('Content-Length: ' . (string)$metadata['size']);
     fpassthru($stream);
@@ -166,6 +172,15 @@ if (!$artBundle['included']) {
         $artBundle['selection_revision'] ?? $artBundle['revision'],
         $bundleObject['sha256']
     );
+}
+
+// 0. Harper or Christmas version, when the page asked for one. The page only
+//    asks after loading the matching sizes and outlines, so the season is not
+//    rechecked here: a page left open past midnight keeps a consistent set.
+$artSet = avian_art_set_from_tag($_GET['art'] ?? null);
+if ($artSet !== null) {
+    $artPng = avian_art_png($artSet, $slug, $pose);
+    if ($artPng !== null) serve_png($artPng);
 }
 
 // 1. Bundled illustration with pose suffix (the kachō-e PNG the repo

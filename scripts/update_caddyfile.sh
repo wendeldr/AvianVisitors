@@ -746,6 +746,11 @@ ${site_overlay_import}  root * $AVIAN_EXTRACTED_ROOT
   header @shell Cache-Control "no-store"
   header @shell Referrer-Policy "no-referrer"
 
+  # Text and the font shrink two to four times, which matters on weak Wi-Fi. Pictures and
+  # recordings are already compressed, and live streams must not be buffered.
+  @compressible path / /index.html *.js *.css *.ttf /avian/api/bundle-assets.php /avian/api/birdnet-api.php
+  encode @compressible zstd gzip
+
   # BirdNET-Pi's older PHP tools and reverse-proxied consoles do not share
   # AvianVisitors' session gate. Protect the whole legacy surface with the
   # configured password, or limit it to direct read pages when none exists.

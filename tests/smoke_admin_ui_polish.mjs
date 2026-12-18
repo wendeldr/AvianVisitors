@@ -740,8 +740,8 @@ assert.match(functionSource('wireSettingsControls'), /\.switch:not\(\[data-label
 assert.match(functionSource('renderAdminSettings'), /wireLabelsPreference\(adminBody\)/,
   'Settings wires the dedicated Bird names switch controller');
 
-assert.match(apt, /themeRow\(\)[\s\S]{0,100}labelsRow\(\)[\s\S]{0,100}atlasAlwaysAllRow\(\)[\s\S]{0,100}atlasClassicRow\(\)[\s\S]{0,120}settingsText\('SITE_NAME', 'Station name'/,
-  'Station name finishes the appearance group beneath Classic Atlas cards');
+assert.match(apt, /themeRow\(\)[\s\S]{0,100}labelsRow\(\)[\s\S]{0,100}atlasAlwaysAllRow\(\)[\s\S]{0,100}atlasStampsRow\(\)[\s\S]{0,120}settingsText\('SITE_NAME', 'Station name'/,
+  'Station name finishes the appearance group beneath Atlas stamps');
 assert.match(apt, /settingsSlider\('OVERLAP',[\s\S]{0,180}settingsToggle\('RESET_AT_MIDNIGHT', 'Reset at midnight'/,
   'Reset at midnight uses the standard Settings switch beside detection controls');
 assert.match(functionSource('saveSettings'), /resetAtMidnightChanged[\s\S]*!Object\.prototype\.hasOwnProperty\.call\(pending, 'RESET_AT_MIDNIGHT'\)[\s\S]*refreshAll\(\)/,
@@ -850,7 +850,6 @@ function adminTitlePinHarness() {
   assert.equal(at(80, 'tools'), 'false', 'other admin pages do not inherit the Settings pin state');
 }
 adminTitlePinHarness();
-assert.match(html, /id="aboutLink" data-site-name/, 'the collage masthead consumes the canonical station name');
 assert.match(api, /'site_name'\s*=>\s*publicSiteName\(\$CONF_PATH\)/,
   'the public recent response exposes only the canonical station title');
 assert.match(api, /function publicSiteName[\s\S]*SITE_NAME/,

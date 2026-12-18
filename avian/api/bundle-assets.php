@@ -21,7 +21,7 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
     avian_bundle_assets_fail(405, 'GET required');
 }
 foreach ($_GET as $key => $value) {
-    if (($key !== 'v' && $key !== 't') || !is_string($value)
+    if (($key !== 'v' && $key !== 't' && $key !== 'art') || !is_string($value)
         || preg_match('/\A[0-9A-Za-z._-]{1,80}\z/D', $value) !== 1) {
         avian_bundle_assets_fail(400, 'unsupported query');
     }
@@ -30,6 +30,14 @@ foreach ($_GET as $key => $value) {
 $active = avian_bundle_active_state();
 if ($active['status'] !== 'ok') {
     avian_bundle_assets_fail(503, 'active bundle state is unavailable');
+}
+$artTags = avian_art_tags($active);
+if (isset($_GET['art'])) {
+    $artSet = in_array($_GET['art'], $artTags, true) ? avian_art_set_from_tag($_GET['art']) : null;
+    $tables = $artSet === null ? null : avian_art_tables($artSet);
+    if ($tables === null) avian_bundle_assets_fail(404, 'art is unavailable');
+    echo json_encode(['ok' => true, 'art' => $_GET['art']] + $tables, JSON_UNESCAPED_SLASHES);
+    exit;
 }
 $tableLock = !empty($active['included'])
     ? avian_bundle_open_included_table_read_lock()
@@ -83,8 +91,10 @@ if ($contentRevision === null) {
     avian_bundle_assets_fail(503, 'active bundle inventory is unavailable');
 }
 $etag = '"avian-bundle-' . $active['revision']
-    . ($active['included'] || isset($active['selection_revision']) ? '-' . $contentRevision : '') . '"';
+    . ($active['included'] || isset($active['selection_revision']) ? '-' . $contentRevision : '')
+    . ($artTags === [] ? '' : '-' . implode('-', $artTags)) . '"';
 header('ETag: ' . $etag);
+if ($artTags !== []) header('X-Avian-Art: ' . implode(', ', $artTags));
 if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
     http_response_code(304);
     exit;

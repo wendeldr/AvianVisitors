@@ -873,22 +873,22 @@
     syncAtlasAlwaysAll();
   }
 
-  // The stamp wall remains the default Atlas. Classic cards are a local
-  // display preference only, so choosing them never enters the station config
+  // Classic cards are the default Atlas. The stamp wall is a local display
+  // preference only, so choosing it never enters the station config
   // save path or changes filtering, sorting, recordings, or deep links.
   var ATLAS_STYLE_KEY = 'bird:atlasStyle:v1';
   var sessionAtlasStyle = null;
   function atlasStyle() {
     if (sessionAtlasStyle !== null) return sessionAtlasStyle;
-    return readLS(ATLAS_STYLE_KEY, 'stamps') === 'classic' ? 'classic' : 'stamps';
+    return readLS(ATLAS_STYLE_KEY, 'classic') === 'stamps' ? 'stamps' : 'classic';
   }
   function atlasUsesClassicCards() {
     return atlasStyle() === 'classic';
   }
   function syncAtlasStyle() {
     var classic = atlasUsesClassicCards();
-    document.querySelectorAll('[data-atlas-classic]').forEach(function (sw) {
-      sw.setAttribute('aria-checked', classic ? 'true' : 'false');
+    document.querySelectorAll('[data-atlas-stamps]').forEach(function (sw) {
+      sw.setAttribute('aria-checked', classic ? 'false' : 'true');
     });
     if (DATA && DATA.lifelist) renderAtlas(false);
   }
@@ -897,6 +897,45 @@
     writeLS(ATLAS_STYLE_KEY, sessionAtlasStyle);
     syncAtlasStyle();
   }
+
+  // Each device picks its own bird art. Harper is the default wherever the
+  // station has it; the switch stays hidden on a station that does not.
+  var ART_STYLE_KEY = 'bird:artStyle:v1';
+  var sessionArtStyle = null;
+  var artPick = document.getElementById('artPick');
+  function artStyle() {
+    if (sessionArtStyle !== null) return sessionArtStyle;
+    return readLS(ART_STYLE_KEY, 'harper') === 'woodblock' ? 'woodblock' : 'harper';
+  }
+  function syncArtPick() {
+    if (!artPick) return;
+    artPick.hidden = tablesReady && !ART_OFFERED.harper;
+    artPick.querySelectorAll('button').forEach(function (button) {
+      button.setAttribute('aria-current', button.dataset.art === artStyle() ? 'true' : 'false');
+    });
+    syncPill(artPick);
+  }
+  if (artPick) artPick.addEventListener('click', function (ev) {
+    var button = ev.target.closest('button');
+    if (!button || button.dataset.art === artStyle()) return;
+    sessionArtStyle = button.dataset.art;
+    writeLS(ART_STYLE_KEY, sessionArtStyle);
+    syncArtPick();
+    refreshArtStyle();
+  });
+
+  // Which station to show. Vevay is the only one so far, so All matches it and
+  // Milford says it is not set up. Every visit opens on this station's own.
+  var placePick = document.getElementById('placePick');
+  if (placePick) placePick.addEventListener('click', function (ev) {
+    var button = ev.target.closest('button');
+    if (!button) return;
+    placePick.querySelectorAll('button').forEach(function (other) {
+      other.setAttribute('aria-current', other === button ? 'true' : 'false');
+    });
+    syncPill(placePick);
+    document.body.classList.toggle('place-missing', button.dataset.place === 'milford');
+  });
 
   // Remember the last confirmed illustration pose independently for each
   // species. Keep a validated in-memory copy so the preference still works
@@ -1026,6 +1065,11 @@
       sessionAtlasAlwaysAll = null;
       syncAtlasAlwaysAll();
     }
+    if (ev.key === ART_STYLE_KEY || ev.key === null) {
+      sessionArtStyle = null;
+      syncArtPick();
+      refreshArtStyle();
+    }
     if (ev.key === ATLAS_STYLE_KEY || ev.key === null) {
       sessionAtlasStyle = null;
       syncAtlasStyle();
@@ -1070,10 +1114,14 @@
   // Open-space click advances these segmented toggles to the next option.
   wireToggleAdvance(slider);
   wireToggleAdvance(winPick);
+  wireToggleAdvance(artPick);
+  wireToggleAdvance(placePick);
   wireToggleAdvance(atlasSortEl);
   wireToggleAdvance(document.getElementById('modalPoseToggle'));
   function syncAllPills() {
     syncPill(slider); syncPill(winPick);
+    syncArtPick();
+    if (placePick) syncPill(placePick);
     if (atlasSortEl) syncPill(atlasSortEl);
     var cp = document.getElementById('chartPick');
     if (cp) syncPill(cp);
@@ -1107,6 +1155,14 @@
   // returns both tables with the immutable identity that owns them, so geometry
   // and cutout URLs always move together when the station changes bundles.
   var DIMS = {}, MASKS = {}, tablesReady = false;
+  // Art laid over the station's Woodblock: the Harper style, or Christmas birds
+  // in December. The station announces what it has; ART names the pictures
+  // whose sizes and outlines currently replace the everyday ones.
+  var ART = null;
+  var ART_OFFERED = {};
+  var ART_CACHE = {};
+  var EVERYDAY = { dims: {}, masks: {} };
+  var ART_TIMEOUT_MS = 10000;
   // Species drawn during this session. The atlas re-renders straight after a
   // generate and cutout.php sets a day of cache, so the fresh render needs its
   // own stamp to get past whatever the earlier 404 left behind.
@@ -1280,6 +1336,89 @@
     return value;
   }
 
+  function offeredArt(header) {
+    var offered = {};
+    String(header || '').split(',').forEach(function (part) {
+      var match = part.trim().match(/^(harper|holiday)-[0-9a-f]{16}$/);
+      if (match) offered[match[1]] = match[0];
+    });
+    return offered;
+  }
+
+  function wantedArt(offered) {
+    if (offered.harper && artStyle() === 'harper') return offered.harper;
+    return offered.holiday || null;
+  }
+
+  function loadArt(tag) {
+    // Any failure or delay leaves the everyday art in place.
+    if (!tag) return Promise.resolve(null);
+    if (ART_CACHE[tag]) return Promise.resolve(ART_CACHE[tag]);
+    var request = fetch('./avian/api/bundle-assets.php?art=' + tag, {
+      method: 'GET', credentials: 'same-origin', cache: 'default'
+    }).then(function (response) {
+      if (!response.ok) throw new Error('art is unavailable');
+      return boundedResponseJson(response, BUNDLE_ASSETS_MAX_BYTES);
+    }).then(function (value) {
+      if (!bundleExactKeys(value, ['ok', 'art', 'dims', 'masks']) || value.ok !== true ||
+        value.art !== tag || !bundleRecord(value.dims)) return null;
+      var species = Object.create(null);
+      var keys = Object.keys(value.dims);
+      keys.forEach(function (key) { species[key.replace(/-(?:[2-9]|[12][0-9]|3[0-2])$/, '')] = true; });
+      if (!validBundleTables(value.dims, value.masks, {
+        pose_count: keys.length, species_count: Object.keys(species).length
+      })) return null;
+      ART_CACHE[tag] = value;
+      return value;
+    }).catch(function () { return null; });
+    return Promise.race([request, new Promise(function (resolve) {
+      setTimeout(function () { resolve(null); }, ART_TIMEOUT_MS);
+    })]);
+  }
+
+  function applyArt(art) {
+    DIMS = Object.assign({}, EVERYDAY.dims);
+    MASKS = Object.assign({}, EVERYDAY.masks);
+    ART = null;
+    if (art) {
+      ART = { tag: art.art, keys: Object.create(null) };
+      Object.keys(art.dims).forEach(function (key) {
+        if (!DIMS[key]) return;
+        DIMS[key] = art.dims[key];
+        MASKS[key] = art.masks[key];
+        ART.keys[key] = true;
+      });
+    }
+    maskCache = {};
+    // Name labels hug each silhouette's edge; a new style has new outlines.
+    edgeFitCache = {};
+    if (typeof POSTCARD_POSE_CACHE !== 'undefined') POSTCARD_POSE_CACHE = Object.create(null);
+  }
+
+  function renderWithTables(animate) {
+    // renderCollage defers its first pack until the silhouettes exist (see
+    // the tablesReady gate); render now that they are here. The atlas needs
+    // the same nudge: which cards want a draw button is a question only
+    // DIMS can answer, and it may have rendered before this landed.
+    try { renderCollageFromData(animate); } catch (e) { }
+    try { if (DATA.lifelist) renderAtlas(false); } catch (e) { }
+    try {
+      if (activePostcardSci && postcardModal && postcardModal.getAttribute('aria-hidden') !== 'true') {
+        populatePostcard(activePostcardSci, activePostcardEducatorScope);
+      }
+    } catch (e) { }
+  }
+
+  // The visitor flipped the style switch: swap pictures without a reload.
+  function refreshArtStyle() {
+    var tag = wantedArt(ART_OFFERED);
+    return loadArt(tag).then(function (art) {
+      if (!tablesReady || tag !== wantedArt(ART_OFFERED)) return;
+      applyArt(art);
+      renderWithTables(true);
+    });
+  }
+
   function legacyIncludedTables(bust, expected) {
     if (expected && !expected.included) {
       return Promise.reject(new Error('bundle assets endpoint is required for downloaded bundles'));
@@ -1387,7 +1526,13 @@
         throw new Error('bundle assets response is invalid');
       }
       return boundedResponseJson(response, BUNDLE_ASSETS_MAX_BYTES)
-        .then(function (value) { return validateBundleAssets(value, expected); });
+        .then(function (value) { return validateBundleAssets(value, expected); })
+        .then(function (value) {
+          var offered = value.active.included ? offeredArt(response.headers.get('X-Avian-Art')) : {};
+          return loadArt(wantedArt(offered)).then(function (art) {
+            return { active: value.active, dims: value.dims, masks: value.masks, offered: offered, art: art };
+          });
+        });
     }).catch(function (error) {
       // A 404 is the one staged-update case where an older station can have
       // this frontend before bundle-assets.php is linked. Only the included
@@ -1418,23 +1563,13 @@
         name: loaded.active.name
       };
       if (loaded.active.selection_revision) ACTIVE_BUNDLE.selection_revision = loaded.active.selection_revision;
-      DIMS = loaded.dims;
-      MASKS = loaded.masks;
-      maskCache = {};
-      if (typeof POSTCARD_POSE_CACHE !== 'undefined') POSTCARD_POSE_CACHE = Object.create(null);
+      EVERYDAY = { dims: loaded.dims, masks: loaded.masks };
+      ART_OFFERED = loaded.offered || {};
+      applyArt(loaded.art);
       tablesReady = true;
       stopTableStartupRetry();
-      // renderCollage defers its first pack until the silhouettes exist (see
-      // the tablesReady gate); render now that they are here. The atlas needs
-      // the same nudge: which cards want a draw button is a question only
-      // DIMS can answer, and it may have rendered before this landed.
-      try { renderCollageFromData(); } catch (e) { }
-      try { if (DATA.lifelist) renderAtlas(false); } catch (e) { }
-      try {
-        if (activePostcardSci && postcardModal && postcardModal.getAttribute('aria-hidden') !== 'true') {
-          populatePostcard(activePostcardSci, activePostcardEducatorScope);
-        }
-      } catch (e) { }
+      syncArtPick();
+      renderWithTables();
       return true;
     }).catch(function (e) {
       // Leave tablesReady false so renderCollage keeps waiting rather than
@@ -1500,6 +1635,7 @@
     if ((ACTIVE_BUNDLE.included && !legacyIncluded) || ACTIVE_BUNDLE.selection_revision) {
       base += '&content=' + encodeURIComponent(ACTIVE_BUNDLE.contentRevision);
     }
+    if (ART && ART.keys[slugify(sci) + (+pose > 1 ? '-' + (+pose) : '')]) base += '&art=' + ART.tag;
     if (ACTIVE_BUNDLE.included && justGenerated[sci]) base += '&t=' + justGenerated[sci];
     return base;
   }
@@ -3551,7 +3687,6 @@
     var hit = maskHitTest(ev.clientX, ev.clientY);
     if (!hit) return;
     location.hash = '#sci=' + encodeURIComponent(hit.data.sci);
-    go(2);
   });
 
   // Debug hook - call __layout({ slugs, weights, n }) from devtools to
@@ -4608,40 +4743,1325 @@
   // ---- Atlas: field-guide card grid ----
   // eBird species codes for the bundled Atlas birds. eBird's URL scheme is
   // https://ebird.org/species/<code>/, where <code> is a stable 6-char
-  // taxonomy code. Keep this in step with scripts/ebird.php so every
-  // postcard opens its bird, never the generic Explore page.
+  // taxonomy code. Every code here is checked against eBird's 2026
+  // taxonomy. Some differ from scripts/ebird.php, which predates recent
+  // splits; where a species was split, this uses the bird found in Indiana.
   var EBIRD_CODES = {
+    'Acanthis flammea': 'redpol1',
+    'Accipiter cooperii': 'coohaw',
+    'Accipiter gentilis': 'norgos',
+    'Accipiter striatus': 'shshaw',
+    'Actitis macularius': 'sposan',
+    'Aechmophorus occidentalis': 'wesgre',
+    'Aegolius acadicus': 'nswowl',
+    'Aeronautes saxatalis': 'whtswi',
     'Agelaius phoeniceus': 'rewbla',
     'Aix sponsa': 'wooduc',
+    'Ammodramus savannarum': 'graspa',
+    'Amphispiza bilineata': 'bktspa',
+    'Anas acuta': 'norpin',
+    'Anas crecca': 'gnwtea',
     'Anas platyrhynchos': 'mallar3',
+    'Anas rubripes': 'ambduc',
+    'Anhinga anhinga': 'anhing',
+    'Anser albifrons': 'gwfgoo',
+    'Anser caerulescens': 'snogoo',
+    'Anser rossii': 'rosgoo',
+    'Anthus rubescens': 'amepip',
+    'Antigone canadensis': 'sancra',
+    'Antrostomus carolinensis': 'chwwid',
+    'Antrostomus vociferus': 'easwpw1',
     'Aphelocoma californica': 'cowscj1',
     'Aphelocoma woodhouseii': 'wooscj2',
+    'Aquila chrysaetos': 'goleag',
     'Archilochus alexandri': 'bkchum',
+    'Archilochus colubris': 'rthhum',
+    'Ardea alba': 'greegr',
     'Ardea herodias': 'grbher3',
+    'Arenaria interpres': 'rudtur',
+    'Artemisiospiza belli': 'belspa2',
+    'Asio flammeus': 'sheowl',
+    'Asio otus': 'loeowl',
+    'Athene cunicularia': 'burowl',
+    'Aythya affinis': 'lessca',
+    'Aythya americana': 'redhea',
+    'Aythya collaris': 'rinduc',
+    'Aythya marila': 'gresca',
+    'Aythya valisineria': 'canvas',
+    'Baeolophus bicolor': 'tuftit',
     'Baeolophus inornatus': 'oaktit',
+    'Bartramia longicauda': 'uplsan',
     'Bombycilla cedrorum': 'cedwax',
+    'Bombycilla garrulus': 'bohwax',
+    'Bonasa umbellus': 'rufgro',
+    'Botaurus lentiginosus': 'amebit',
+    'Branta bernicla': 'brant',
     'Branta canadensis': 'cangoo',
+    'Branta hutchinsii': 'cacgoo1',
+    'Bubo scandiacus': 'snoowl1',
     'Bubo virginianus': 'grhowl',
+    'Bubulcus ibis': 'categr1',
+    'Bucephala albeola': 'buffle',
+    'Bucephala clangula': 'comgol',
     'Buteo jamaicensis': 'rethaw',
+    'Buteo lagopus': 'rolhaw',
+    'Buteo lineatus': 'reshaw',
+    'Buteo platypterus': 'brwhaw',
+    'Buteo regalis': 'ferhaw',
+    'Buteo swainsoni': 'swahaw',
+    'Butorides virescens': 'grnher',
+    'Calamospiza melanocorys': 'larbun',
+    'Calcarius lapponicus': 'laplon',
+    'Calidris alba': 'sander',
+    'Calidris alpina': 'dunlin',
+    'Calidris bairdii': 'baisan',
+    'Calidris canutus': 'redkno',
+    'Calidris fuscicollis': 'whrsan',
+    'Calidris himantopus': 'stisan',
+    'Calidris mauri': 'wessan',
+    'Calidris melanotos': 'pecsan',
+    'Calidris minutilla': 'leasan',
+    'Calidris pusilla': 'semsan',
+    'Callipepla californica': 'calqua',
+    'Calothorax lucifer': 'luchum',
     'Calypte anna': 'annhum',
+    'Calypte costae': 'coshum',
+    'Cardellina canadensis': 'canwar',
+    'Cardellina pusilla': 'wlswar',
+    'Cardellina rubrifrons': 'refwar',
+    'Cardinalis cardinalis': 'norcar',
+    'Carduelis carduelis': 'eurgol',
+    'Cathartes aura': 'turvul',
+    'Catharus fuscescens': 'veery',
+    'Catharus guttatus': 'herthr',
+    'Catharus minimus': 'gycthr',
+    'Catharus ustulatus': 'swathr',
+    'Catherpes mexicanus': 'canwre',
+    'Centronyx henslowii': 'henspa',
+    'Certhia americana': 'brncre',
+    'Chaetura pelagica': 'chiswi',
+    'Chaetura vauxi': 'vauswi',
+    'Charadrius melodus': 'pipplo',
+    'Charadrius semipalmatus': 'semplo',
+    'Charadrius vociferus': 'killde',
+    'Chlidonias niger': 'blkter',
+    'Chondestes grammacus': 'larspa',
+    'Chordeiles minor': 'comnig',
+    'Chroicocephalus philadelphia': 'bongul',
+    'Cinclus mexicanus': 'amedip',
+    'Circus hudsonius': 'norhar2',
+    'Cistothorus palustris': 'eamwre1',
+    'Cistothorus stellaris': 'sedwre1',
+    'Clangula hyemalis': 'lotduc',
+    'Coccothraustes vespertinus': 'evegro',
+    'Coccyzus americanus': 'yebcuc',
+    'Coccyzus erythropthalmus': 'bkbcuc',
+    'Colaptes auratus': 'norfli',
+    'Colinus virginianus': 'norbob',
+    'Columba livia': 'rocpig',
+    'Columbina passerina': 'cogdov',
+    'Contopus cooperi': 'olsfly',
+    'Contopus sordidulus': 'wewpew',
+    'Contopus virens': 'eawpew',
+    'Coragyps atratus': 'blkvul',
+    'Corthylio calendula': 'ruckin',
     'Corvus brachyrhynchos': 'amecro',
+    'Corvus corax': 'comrav',
+    'Corvus ossifragus': 'fiscro',
+    'Cyanocitta cristata': 'blujay',
+    'Cyanocitta stelleri': 'stejay',
+    'Cygnus buccinator': 'truswa',
+    'Cygnus columbianus': 'tunswa',
+    'Cygnus olor': 'mutswa',
+    'Cypseloides niger': 'blkswi',
+    'Dolichonyx oryzivorus': 'boboli',
+    'Dryobates nuttallii': 'nutwoo',
+    'Dryobates pubescens': 'dowwoo',
+    'Dryobates villosus': 'haiwoo',
+    'Dryocopus pileatus': 'pilwoo',
+    'Dumetella carolinensis': 'grycat',
+    'Egretta caerulea': 'libher',
+    'Egretta thula': 'snoegr',
+    'Egretta tricolor': 'triher',
+    'Elanus leucurus': 'whtkit',
+    'Empidonax alnorum': 'aldfly',
+    'Empidonax difficilis': 'wesfly',
+    'Empidonax flaviventris': 'yebfly',
+    'Empidonax hammondii': 'hamfly',
+    'Empidonax minimus': 'leafly',
+    'Empidonax oberholseri': 'dusfly',
+    'Empidonax traillii': 'wilfly',
+    'Empidonax virescens': 'acafly',
+    'Empidonax wrightii': 'gryfly',
+    'Eremophila alpestris': 'horlar',
+    'Eudocimus albus': 'whiibi',
+    'Euphagus carolinus': 'rusbla',
+    'Euphagus cyanocephalus': 'brebla',
+    'Falco columbarius': 'merlin',
+    'Falco mexicanus': 'prafal',
+    'Falco peregrinus': 'perfal',
+    'Falco sparverius': 'amekes',
+    'Fulica americana': 'y00475',
+    'Gallinago delicata': 'wilsni1',
+    'Gallinula galeata': 'comgal1',
+    'Gavia immer': 'comloo',
+    'Gavia stellata': 'retloo',
+    'Geothlypis formosa': 'kenwar',
+    'Geothlypis philadelphia': 'mouwar',
+    'Geothlypis tolmiei': 'macwar',
+    'Geothlypis trichas': 'comyel',
+    'Glaucidium gnoma': 'nopowl',
+    'Gymnogyps californianus': 'calcon',
     'Haemorhous mexicanus': 'houfin',
+    'Haemorhous purpureus': 'purfin',
+    'Haliaeetus leucocephalus': 'baleag',
+    'Helmitheros vermivorum': 'woewar1',
+    'Himantopus mexicanus': 'bknsti',
+    'Hirundo rustica': 'barswa',
+    'Hydroprogne caspia': 'caster1',
+    'Hylocichla mustelina': 'woothr',
+    'Icteria virens': 'yebcha',
+    'Icterus bullockii': 'bulori',
+    'Icterus cucullatus': 'hooori',
+    'Icterus galbula': 'balori',
+    'Icterus parisorum': 'scoori',
+    'Icterus spurius': 'orcori',
+    'Ictinia mississippiensis': 'miskit',
+    'Ixobrychus exilis': 'leabit',
+    'Ixoreus naevius': 'varthr',
+    'Junco hyemalis': 'daejun',
+    'Lanius borealis': 'norshr4',
+    'Lanius ludovicianus': 'logshr',
+    'Larus argentatus': 'amhgul1',
+    'Larus californicus': 'calgul',
+    'Larus delawarensis': 'ribgul',
+    'Larus fuscus': 'lbbgul',
+    'Larus glaucescens': 'glwgul',
+    'Larus heermanni': 'heegul',
+    'Larus marinus': 'gbbgul',
     'Larus occidentalis': 'wesgul',
+    'Leiothlypis celata': 'orcwar',
+    'Leiothlypis lucidae': 'lucwar',
+    'Leiothlypis peregrina': 'tenwar',
+    'Leiothlypis ruficapilla': 'naswar',
+    'Leucophaeus atricilla': 'laugul',
+    'Leucophaeus pipixcan': 'fragul',
+    'Leucosticte tephrocotis': 'gcrfin',
+    'Limnodromus griseus': 'shbdow',
+    'Limnodromus scolopaceus': 'lobdow',
+    'Limnothlypis swainsonii': 'swawar',
+    'Limosa fedoa': 'margod',
+    'Limosa haemastica': 'hudgod',
+    'Lophodytes cucullatus': 'hoomer',
+    'Loxia curvirostra': 'redcro',
+    'Mareca americana': 'amewig',
+    'Mareca strepera': 'gadwal',
+    'Megaceryle alcyon': 'belkin1',
+    'Megascops asio': 'easowl1',
+    'Megascops kennicottii': 'wesowl1',
+    'Melanerpes carolinus': 'rebwoo',
+    'Melanerpes erythrocephalus': 'rehwoo',
+    'Melanerpes formicivorus': 'acowoo',
+    'Melanerpes lewis': 'lewwoo',
+    'Melanitta americana': 'blksco2',
+    'Melanitta perspicillata': 'sursco',
+    'Meleagris gallopavo': 'wiltur',
+    'Melospiza georgiana': 'swaspa',
+    'Melospiza lincolnii': 'linspa',
+    'Melospiza melodia': 'sonspa',
+    'Melozone aberti': 'abetow',
+    'Melozone crissalis': 'caltow',
+    'Melozone fusca': 'cantow',
+    'Mergus merganser': 'commer',
+    'Mergus serrator': 'rebmer',
     'Mimus polyglottos': 'normoc',
+    'Mniotilta varia': 'bawwar',
+    'Molothrus ater': 'bnhcow',
+    'Myadestes townsendi': 'towsol',
+    'Mycteria americana': 'woosto',
+    'Myiarchus cinerascens': 'astfly',
+    'Myiarchus crinitus': 'grcfly',
+    'Nannopterum auritum': 'doccor',
+    'Nucifraga columbiana': 'clanut',
+    'Numenius americanus': 'lobcur',
+    'Numenius phaeopus': 'whimbr3',
+    'Nycticorax nycticorax': 'bcnher',
+    'Oreothlypis ruficapilla': 'naswar',
+    'Oxyura jamaicensis': 'rudduc',
+    'Pandion haliaetus': 'osprey',
+    'Parkesia motacilla': 'louwat',
+    'Parkesia noveboracensis': 'norwat',
     'Passer domesticus': 'houspa',
+    'Passer montanus': 'eutspa',
+    'Passerculus sandwichensis': 'savspa',
+    'Passerella iliaca': 'foxspa',
+    'Passerina amoena': 'lazbun',
+    'Passerina caerulea': 'blugrb1',
+    'Passerina cyanea': 'indbun',
+    'Patagioenas fasciata': 'batpig1',
+    'Pelecanus erythrorhynchos': 'amwpel',
+    'Pelecanus occidentalis': 'brnpel',
+    'Perisoreus canadensis': 'gryjay',
+    'Petrochelidon pyrrhonota': 'cliswa',
+    'Peucaea aestivalis': 'bacspa',
+    'Phainopepla nitens': 'phaino',
+    'Phalacrocorax auritus': 'doccor',
+    'Phalaenoptilus nuttallii': 'compoo',
+    'Phalaropus tricolor': 'wilpha',
+    'Phasianus colchicus': 'rinphe1',
+    'Pheucticus ludovicianus': 'robgro',
+    'Pheucticus melanocephalus': 'bkhgro',
+    'Pica nuttalli': 'yebmag',
+    'Picoides arcticus': 'bkbwoo',
+    'Pinicola enucleator': 'pingro',
+    'Pipilo chlorurus': 'gnttow',
+    'Pipilo erythrophthalmus': 'eastow',
+    'Pipilo maculatus': 'spotow',
+    'Piranga ludoviciana': 'westan',
+    'Piranga olivacea': 'scatan',
+    'Piranga rubra': 'sumtan',
+    'Plectrophenax nivalis': 'snobun',
+    'Plegadis chihi': 'whfibi',
+    'Plegadis falcinellus': 'gloibi',
+    'Pluvialis dominica': 'amgplo',
+    'Pluvialis squatarola': 'bkbplo',
+    'Podiceps auritus': 'horgre',
+    'Podiceps nigricollis': 'eargre',
+    'Podilymbus podiceps': 'pibgre',
+    'Poecile atricapillus': 'bkcchi',
+    'Poecile carolinensis': 'carchi',
+    'Poecile gambeli': 'mouchi',
+    'Poecile rufescens': 'chbchi',
+    'Polioptila caerulea': 'buggna',
+    'Pooecetes gramineus': 'vesspa',
+    'Porzana carolina': 'sora',
+    'Progne subis': 'purmar',
+    'Protonotaria citrea': 'prowar',
+    'Psaltriparus minimus': 'bushti',
+    'Quiscalus mexicanus': 'grtgra',
+    'Quiscalus quiscula': 'comgra',
+    'Rallus limicola': 'virrai',
+    'Recurvirostra americana': 'ameavo',
+    'Regulus calendula': 'ruckin',
+    'Regulus satrapa': 'gockin',
+    'Riparia riparia': 'banswa',
+    'Rynchops niger': 'blkski',
+    'Salpinctes obsoletus': 'rocwre',
     'Sayornis nigricans': 'blkpho',
+    'Sayornis phoebe': 'easpho',
+    'Sayornis saya': 'saypho',
+    'Scolopax minor': 'amewoo',
+    'Seiurus aurocapilla': 'ovenbi1',
+    'Selasphorus platycercus': 'brthum',
+    'Selasphorus rufus': 'rufhum',
+    'Selasphorus sasin': 'allhum',
+    'Setophaga americana': 'norpar',
+    'Setophaga caerulescens': 'btbwar',
+    'Setophaga castanea': 'babwar',
+    'Setophaga cerulea': 'cerwar',
+    'Setophaga citrina': 'hoowar',
+    'Setophaga coronata': 'yerwar',
+    'Setophaga discolor': 'prawar',
+    'Setophaga dominica': 'yetwar',
+    'Setophaga fusca': 'bkbwar',
+    'Setophaga magnolia': 'magwar',
+    'Setophaga nigrescens': 'btywar',
+    'Setophaga occidentalis': 'herwar',
+    'Setophaga palmarum': 'palwar',
+    'Setophaga pensylvanica': 'chswar',
+    'Setophaga petechia': 'yelwar1',
+    'Setophaga pinus': 'pinwar',
+    'Setophaga ruticilla': 'amered',
+    'Setophaga striata': 'bkpwar',
+    'Setophaga tigrina': 'camwar',
+    'Setophaga townsendi': 'towwar',
+    'Setophaga virens': 'btnwar',
+    'Sialia currucoides': 'moublu',
+    'Sialia mexicana': 'wesblu',
+    'Sialia sialis': 'easblu',
+    'Sitta canadensis': 'rebnut',
+    'Sitta carolinensis': 'whbnut',
+    'Sitta pusilla': 'bnhnut',
+    'Sitta pygmaea': 'pygnut',
+    'Somateria mollissima': 'comeid',
+    'Spatula clypeata': 'norsho',
+    'Spatula discors': 'buwtea',
+    'Sphyrapicus ruber': 'rebsap',
+    'Sphyrapicus thyroideus': 'wilsap',
+    'Sphyrapicus varius': 'yebsap',
+    'Spinus lawrencei': 'lawgol',
+    'Spinus pinus': 'pinsis',
     'Spinus psaltria': 'lesgol',
+    'Spinus tristis': 'amegfi',
+    'Spiza americana': 'dickci',
+    'Spizella atrogularis': 'bkcspa',
+    'Spizella breweri': 'brespa',
+    'Spizella pallida': 'clcspa',
+    'Spizella passerina': 'chispa',
+    'Spizella pusilla': 'fiespa',
+    'Spizelloides arborea': 'amtspa',
+    'Stelgidopteryx serripennis': 'nrwswa',
+    'Stercorarius pomarinus': 'pomjae',
+    'Sterna forsteri': 'forter',
+    'Sterna hirundo': 'comter',
+    'Sternula antillarum': 'leater1',
+    'Streptopelia decaocto': 'eucdov',
+    'Strix occidentalis': 'spoowl',
+    'Strix varia': 'brdowl',
+    'Sturnella magna': 'easmea',
+    'Sturnella neglecta': 'wesmea',
+    'Sturnus vulgaris': 'eursta',
+    'Tachycineta bicolor': 'treswa',
+    'Tachycineta thalassina': 'vigswa',
+    'Thalasseus elegans': 'eleter1',
+    'Thalasseus maximus': 'royter1',
+    'Thalasseus sandvicensis': 'santer1',
+    'Thryomanes bewickii': 'bewwre',
+    'Thryothorus ludovicianus': 'carwre',
+    'Toxostoma redivivum': 'calthr',
+    'Toxostoma rufum': 'brnthr',
+    'Tringa flavipes': 'lesyel',
+    'Tringa melanoleuca': 'greyel',
+    'Tringa semipalmata': 'willet3',
+    'Tringa solitaria': 'solsan',
+    'Troglodytes aedon': 'houwre',
+    'Troglodytes hiemalis': 'winwre3',
+    'Troglodytes pacificus': 'pacwre1',
     'Turdus migratorius': 'amerob',
+    'Tyrannus forficatus': 'sctfly',
+    'Tyrannus tyrannus': 'easkin',
+    'Tyrannus verticalis': 'weskin',
+    'Tyrannus vociferans': 'caskin',
+    'Tyto alba': 'brnowl',
+    'Urile penicillatus': 'bracor',
+    'Vermivora chrysoptera': 'gowwar',
+    'Vermivora cyanoptera': 'buwwar',
+    'Vireo bellii': 'belvir',
+    'Vireo cassinii': 'casvir',
+    'Vireo flavifrons': 'yetvir',
+    'Vireo gilvus': 'eawvir1',
+    'Vireo griseus': 'whevir',
+    'Vireo huttoni': 'hutvir',
+    'Vireo olivaceus': 'reevir1',
+    'Vireo philadelphicus': 'phivir',
+    'Vireo solitarius': 'buhvir',
+    'Xanthocephalus xanthocephalus': 'yehbla',
+    'Zenaida asiatica': 'whwdov',
     'Zenaida macroura': 'moudov',
-    'Zonotrichia leucophrys': 'whcspa'
+    'Zonotrichia albicollis': 'whtspa',
+    'Zonotrichia atricapilla': 'gocspa',
+    'Zonotrichia leucophrys': 'whcspa',
+    'Zonotrichia querula': 'harspa'
   };
 
+  // All About Birds (Cornell) page names for the bundled Atlas birds, under
+  // https://www.allaboutbirds.org/guide/<page>/overview. Cornell renames pages
+  // after splits and lumps, so some differ from BirdNET's common name; where a
+  // species was split, this is the bird found in Indiana.
+  var ALL_ABOUT_BIRDS_PAGES = {
+    'Acanthis flammea': 'Redpoll',
+    'Accipiter cooperii': 'Coopers_Hawk',
+    'Accipiter gentilis': 'American_Goshawk',
+    'Accipiter striatus': 'Sharp-shinned_Hawk',
+    'Actitis macularius': 'Spotted_Sandpiper',
+    'Aechmophorus occidentalis': 'Western_Grebe',
+    'Aegolius acadicus': 'Northern_Saw-whet_Owl',
+    'Aeronautes saxatalis': 'White-throated_Swift',
+    'Agelaius phoeniceus': 'Red-winged_Blackbird',
+    'Aix sponsa': 'Wood_Duck',
+    'Ammodramus savannarum': 'Grasshopper_Sparrow',
+    'Amphispiza bilineata': 'Black-throated_Sparrow',
+    'Anas acuta': 'Northern_Pintail',
+    'Anas crecca': 'Green-winged_Teal',
+    'Anas platyrhynchos': 'Mallard',
+    'Anas rubripes': 'American_Black_Duck',
+    'Anhinga anhinga': 'Anhinga',
+    'Anser albifrons': 'Greater_White-fronted_Goose',
+    'Anser caerulescens': 'Snow_Goose',
+    'Anser rossii': 'Rosss_Goose',
+    'Anthus rubescens': 'American_Pipit',
+    'Antigone canadensis': 'Sandhill_Crane',
+    'Antrostomus carolinensis': 'Chuck-wills-widow',
+    'Antrostomus vociferus': 'Eastern_Whip-poor-will',
+    'Aphelocoma californica': 'California_Scrub-Jay',
+    'Aphelocoma woodhouseii': 'Woodhouses_Scrub-Jay',
+    'Aquila chrysaetos': 'Golden_Eagle',
+    'Archilochus alexandri': 'Black-chinned_Hummingbird',
+    'Archilochus colubris': 'Ruby-throated_Hummingbird',
+    'Ardea alba': 'Great_Egret',
+    'Ardea herodias': 'Great_Blue_Heron',
+    'Arenaria interpres': 'Ruddy_Turnstone',
+    'Artemisiospiza belli': 'Bells_Sparrow',
+    'Asio flammeus': 'Short-eared_Owl',
+    'Asio otus': 'Long-eared_Owl',
+    'Athene cunicularia': 'Burrowing_Owl',
+    'Aythya affinis': 'Lesser_Scaup',
+    'Aythya americana': 'Redhead',
+    'Aythya collaris': 'Ring-necked_Duck',
+    'Aythya marila': 'Greater_Scaup',
+    'Aythya valisineria': 'Canvasback',
+    'Baeolophus bicolor': 'Tufted_Titmouse',
+    'Baeolophus inornatus': 'Oak_Titmouse',
+    'Bartramia longicauda': 'Upland_Sandpiper',
+    'Bombycilla cedrorum': 'Cedar_Waxwing',
+    'Bombycilla garrulus': 'Bohemian_Waxwing',
+    'Bonasa umbellus': 'Ruffed_Grouse',
+    'Botaurus lentiginosus': 'American_Bittern',
+    'Branta bernicla': 'Brant',
+    'Branta canadensis': 'Canada_Goose',
+    'Branta hutchinsii': 'Cackling_Goose',
+    'Bubo scandiacus': 'Snowy_Owl',
+    'Bubo virginianus': 'Great_Horned_Owl',
+    'Bubulcus ibis': 'Western_Cattle-Egret',
+    'Bucephala albeola': 'Bufflehead',
+    'Bucephala clangula': 'Common_Goldeneye',
+    'Buteo jamaicensis': 'Red-tailed_Hawk',
+    'Buteo lagopus': 'Rough-legged_Hawk',
+    'Buteo lineatus': 'Red-shouldered_Hawk',
+    'Buteo platypterus': 'Broad-winged_Hawk',
+    'Buteo regalis': 'Ferruginous_Hawk',
+    'Buteo swainsoni': 'Swainsons_Hawk',
+    'Butorides virescens': 'Green_Heron',
+    'Calamospiza melanocorys': 'Lark_Bunting',
+    'Calcarius lapponicus': 'Lapland_Longspur',
+    'Calidris alba': 'Sanderling',
+    'Calidris alpina': 'Dunlin',
+    'Calidris bairdii': 'Bairds_Sandpiper',
+    'Calidris canutus': 'Red_Knot',
+    'Calidris fuscicollis': 'White-rumped_Sandpiper',
+    'Calidris himantopus': 'Stilt_Sandpiper',
+    'Calidris mauri': 'Western_Sandpiper',
+    'Calidris melanotos': 'Pectoral_Sandpiper',
+    'Calidris minutilla': 'Least_Sandpiper',
+    'Calidris pusilla': 'Semipalmated_Sandpiper',
+    'Callipepla californica': 'California_Quail',
+    'Calothorax lucifer': 'Lucifer_Hummingbird',
+    'Calypte anna': 'Annas_Hummingbird',
+    'Calypte costae': 'Costas_Hummingbird',
+    'Cardellina canadensis': 'Canada_Warbler',
+    'Cardellina pusilla': 'Wilsons_Warbler',
+    'Cardellina rubrifrons': 'Red-faced_Warbler',
+    'Cardinalis cardinalis': 'Northern_Cardinal',
+    'Carduelis carduelis': 'European_Goldfinch',
+    'Cathartes aura': 'Turkey_Vulture',
+    'Catharus fuscescens': 'Veery',
+    'Catharus guttatus': 'Hermit_Thrush',
+    'Catharus minimus': 'Gray-cheeked_Thrush',
+    'Catharus ustulatus': 'Swainsons_Thrush',
+    'Catherpes mexicanus': 'Canyon_Wren',
+    'Centronyx henslowii': 'Henslows_Sparrow',
+    'Certhia americana': 'Brown_Creeper',
+    'Chaetura pelagica': 'Chimney_Swift',
+    'Chaetura vauxi': 'Vauxs_Swift',
+    'Charadrius melodus': 'Piping_Plover',
+    'Charadrius semipalmatus': 'Semipalmated_Plover',
+    'Charadrius vociferus': 'Killdeer',
+    'Chlidonias niger': 'Black_Tern',
+    'Chondestes grammacus': 'Lark_Sparrow',
+    'Chordeiles minor': 'Common_Nighthawk',
+    'Chroicocephalus philadelphia': 'Bonapartes_Gull',
+    'Cinclus mexicanus': 'American_Dipper',
+    'Circus hudsonius': 'Northern_Harrier',
+    'Cistothorus palustris': 'Eastern_Marsh_Wren',
+    'Cistothorus stellaris': 'Sedge_Wren',
+    'Clangula hyemalis': 'Long-tailed_Duck',
+    'Coccothraustes vespertinus': 'Evening_Grosbeak',
+    'Coccyzus americanus': 'Yellow-billed_Cuckoo',
+    'Coccyzus erythropthalmus': 'Black-billed_Cuckoo',
+    'Colaptes auratus': 'Northern_Flicker',
+    'Colinus virginianus': 'Northern_Bobwhite',
+    'Columba livia': 'Rock_Pigeon',
+    'Columbina passerina': 'Common_Ground_Dove',
+    'Contopus cooperi': 'Olive-sided_Flycatcher',
+    'Contopus sordidulus': 'Western_Wood-Pewee',
+    'Contopus virens': 'Eastern_Wood-Pewee',
+    'Coragyps atratus': 'Black_Vulture',
+    'Corthylio calendula': 'Ruby-crowned_Kinglet',
+    'Corvus brachyrhynchos': 'American_Crow',
+    'Corvus corax': 'Common_Raven',
+    'Corvus ossifragus': 'Fish_Crow',
+    'Cyanocitta cristata': 'Blue_Jay',
+    'Cyanocitta stelleri': 'Stellers_Jay',
+    'Cygnus buccinator': 'Trumpeter_Swan',
+    'Cygnus columbianus': 'Tundra_Swan',
+    'Cygnus olor': 'Mute_Swan',
+    'Cypseloides niger': 'Black_Swift',
+    'Dolichonyx oryzivorus': 'Bobolink',
+    'Dryobates nuttallii': 'Nuttalls_Woodpecker',
+    'Dryobates pubescens': 'Downy_Woodpecker',
+    'Dryobates villosus': 'Hairy_Woodpecker',
+    'Dryocopus pileatus': 'Pileated_Woodpecker',
+    'Dumetella carolinensis': 'Gray_Catbird',
+    'Egretta caerulea': 'Little_Blue_Heron',
+    'Egretta thula': 'Snowy_Egret',
+    'Egretta tricolor': 'Tricolored_Heron',
+    'Elanus leucurus': 'White-tailed_Kite',
+    'Empidonax alnorum': 'Alder_Flycatcher',
+    'Empidonax difficilis': 'Western_Flycatcher',
+    'Empidonax flaviventris': 'Yellow-bellied_Flycatcher',
+    'Empidonax hammondii': 'Hammonds_Flycatcher',
+    'Empidonax minimus': 'Least_Flycatcher',
+    'Empidonax oberholseri': 'Dusky_Flycatcher',
+    'Empidonax traillii': 'Willow_Flycatcher',
+    'Empidonax virescens': 'Acadian_Flycatcher',
+    'Empidonax wrightii': 'Gray_Flycatcher',
+    'Eremophila alpestris': 'Horned_Lark',
+    'Eudocimus albus': 'White_Ibis',
+    'Euphagus carolinus': 'Rusty_Blackbird',
+    'Euphagus cyanocephalus': 'Brewers_Blackbird',
+    'Falco columbarius': 'Merlin',
+    'Falco mexicanus': 'Prairie_Falcon',
+    'Falco peregrinus': 'Peregrine_Falcon',
+    'Falco sparverius': 'American_Kestrel',
+    'Fulica americana': 'American_Coot',
+    'Gallinago delicata': 'Wilsons_Snipe',
+    'Gallinula galeata': 'Common_Gallinule',
+    'Gavia immer': 'Common_Loon',
+    'Gavia stellata': 'Red-throated_Loon',
+    'Geothlypis formosa': 'Kentucky_Warbler',
+    'Geothlypis philadelphia': 'Mourning_Warbler',
+    'Geothlypis tolmiei': 'MacGillivrays_Warbler',
+    'Geothlypis trichas': 'Common_Yellowthroat',
+    'Glaucidium gnoma': 'Northern_Pygmy-Owl',
+    'Gymnogyps californianus': 'California_Condor',
+    'Haemorhous mexicanus': 'House_Finch',
+    'Haemorhous purpureus': 'Purple_Finch',
+    'Haliaeetus leucocephalus': 'Bald_Eagle',
+    'Helmitheros vermivorum': 'Worm-eating_Warbler',
+    'Himantopus mexicanus': 'Black-necked_Stilt',
+    'Hirundo rustica': 'Barn_Swallow',
+    'Hydroprogne caspia': 'Caspian_Tern',
+    'Hylocichla mustelina': 'Wood_Thrush',
+    'Icteria virens': 'Yellow-breasted_Chat',
+    'Icterus bullockii': 'Bullocks_Oriole',
+    'Icterus cucullatus': 'Hooded_Oriole',
+    'Icterus galbula': 'Baltimore_Oriole',
+    'Icterus parisorum': 'Scotts_Oriole',
+    'Icterus spurius': 'Orchard_Oriole',
+    'Ictinia mississippiensis': 'Mississippi_Kite',
+    'Ixobrychus exilis': 'Least_Bittern',
+    'Ixoreus naevius': 'Varied_Thrush',
+    'Junco hyemalis': 'Dark-eyed_Junco',
+    'Lanius borealis': 'Northern_Shrike',
+    'Lanius ludovicianus': 'Loggerhead_Shrike',
+    'Larus argentatus': 'American_Herring_Gull',
+    'Larus californicus': 'California_Gull',
+    'Larus delawarensis': 'Ring-billed_Gull',
+    'Larus fuscus': 'Lesser_Black-backed_Gull',
+    'Larus glaucescens': 'Glaucous-winged_Gull',
+    'Larus heermanni': 'Heermanns_Gull',
+    'Larus marinus': 'Great_Black-backed_Gull',
+    'Larus occidentalis': 'Western_Gull',
+    'Leiothlypis celata': 'Orange-crowned_Warbler',
+    'Leiothlypis lucidae': 'Lucys_Warbler',
+    'Leiothlypis peregrina': 'Tennessee_Warbler',
+    'Leiothlypis ruficapilla': 'Nashville_Warbler',
+    'Leucophaeus atricilla': 'Laughing_Gull',
+    'Leucophaeus pipixcan': 'Franklins_Gull',
+    'Leucosticte tephrocotis': 'Gray-crowned_Rosy-Finch',
+    'Limnodromus griseus': 'Short-billed_Dowitcher',
+    'Limnodromus scolopaceus': 'Long-billed_Dowitcher',
+    'Limnothlypis swainsonii': 'Swainsons_Warbler',
+    'Limosa fedoa': 'Marbled_Godwit',
+    'Limosa haemastica': 'Hudsonian_Godwit',
+    'Lophodytes cucullatus': 'Hooded_Merganser',
+    'Loxia curvirostra': 'Red_Crossbill',
+    'Mareca americana': 'American_Wigeon',
+    'Mareca strepera': 'Gadwall',
+    'Megaceryle alcyon': 'Belted_Kingfisher',
+    'Megascops asio': 'Eastern_Screech-Owl',
+    'Megascops kennicottii': 'Western_Screech-Owl',
+    'Melanerpes carolinus': 'Red-bellied_Woodpecker',
+    'Melanerpes erythrocephalus': 'Red-headed_Woodpecker',
+    'Melanerpes formicivorus': 'Acorn_Woodpecker',
+    'Melanerpes lewis': 'Lewiss_Woodpecker',
+    'Melanitta americana': 'Black_Scoter',
+    'Melanitta perspicillata': 'Surf_Scoter',
+    'Meleagris gallopavo': 'Wild_Turkey',
+    'Melospiza georgiana': 'Swamp_Sparrow',
+    'Melospiza lincolnii': 'Lincolns_Sparrow',
+    'Melospiza melodia': 'Song_Sparrow',
+    'Melozone aberti': 'Aberts_Towhee',
+    'Melozone crissalis': 'California_Towhee',
+    'Melozone fusca': 'Canyon_Towhee',
+    'Mergus merganser': 'Common_Merganser',
+    'Mergus serrator': 'Red-breasted_Merganser',
+    'Mimus polyglottos': 'Northern_Mockingbird',
+    'Mniotilta varia': 'Black-and-white_Warbler',
+    'Molothrus ater': 'Brown-headed_Cowbird',
+    'Myadestes townsendi': 'Townsends_Solitaire',
+    'Mycteria americana': 'Wood_Stork',
+    'Myiarchus cinerascens': 'Ash-throated_Flycatcher',
+    'Myiarchus crinitus': 'Great_Crested_Flycatcher',
+    'Nannopterum auritum': 'Double-crested_Cormorant',
+    'Nucifraga columbiana': 'Clarks_Nutcracker',
+    'Numenius americanus': 'Long-billed_Curlew',
+    'Numenius phaeopus': 'Hudsonian_Whimbrel',
+    'Nycticorax nycticorax': 'Black-crowned_Night_Heron',
+    'Oreothlypis ruficapilla': 'Nashville_Warbler',
+    'Oxyura jamaicensis': 'Ruddy_Duck',
+    'Pandion haliaetus': 'Osprey',
+    'Parkesia motacilla': 'Louisiana_Waterthrush',
+    'Parkesia noveboracensis': 'Northern_Waterthrush',
+    'Passer domesticus': 'House_Sparrow',
+    'Passer montanus': 'Eurasian_Tree_Sparrow',
+    'Passerculus sandwichensis': 'Savannah_Sparrow',
+    'Passerella iliaca': 'Fox_Sparrow',
+    'Passerina amoena': 'Lazuli_Bunting',
+    'Passerina caerulea': 'Blue_Grosbeak',
+    'Passerina cyanea': 'Indigo_Bunting',
+    'Patagioenas fasciata': 'Band-tailed_Pigeon',
+    'Pelecanus erythrorhynchos': 'American_White_Pelican',
+    'Pelecanus occidentalis': 'Brown_Pelican',
+    'Perisoreus canadensis': 'Canada_Jay',
+    'Petrochelidon pyrrhonota': 'Cliff_Swallow',
+    'Peucaea aestivalis': 'Bachmans_Sparrow',
+    'Phainopepla nitens': 'Phainopepla',
+    'Phalacrocorax auritus': 'Double-crested_Cormorant',
+    'Phalaenoptilus nuttallii': 'Common_Poorwill',
+    'Phalaropus tricolor': 'Wilsons_Phalarope',
+    'Phasianus colchicus': 'Ring-necked_Pheasant',
+    'Pheucticus ludovicianus': 'Rose-breasted_Grosbeak',
+    'Pheucticus melanocephalus': 'Black-headed_Grosbeak',
+    'Pica nuttalli': 'Yellow-billed_Magpie',
+    'Picoides arcticus': 'Black-backed_Woodpecker',
+    'Pinicola enucleator': 'Pine_Grosbeak',
+    'Pipilo chlorurus': 'Green-tailed_Towhee',
+    'Pipilo erythrophthalmus': 'Eastern_Towhee',
+    'Pipilo maculatus': 'Spotted_Towhee',
+    'Piranga ludoviciana': 'Western_Tanager',
+    'Piranga olivacea': 'Scarlet_Tanager',
+    'Piranga rubra': 'Summer_Tanager',
+    'Plectrophenax nivalis': 'Snow_Bunting',
+    'Plegadis chihi': 'White-faced_Ibis',
+    'Plegadis falcinellus': 'Glossy_Ibis',
+    'Pluvialis dominica': 'American_Golden-Plover',
+    'Pluvialis squatarola': 'Black-bellied_Plover',
+    'Podiceps auritus': 'Horned_Grebe',
+    'Podiceps nigricollis': 'Eared_Grebe',
+    'Podilymbus podiceps': 'Pied-billed_Grebe',
+    'Poecile atricapillus': 'Black-capped_Chickadee',
+    'Poecile carolinensis': 'Carolina_Chickadee',
+    'Poecile gambeli': 'Mountain_Chickadee',
+    'Poecile rufescens': 'Chestnut-backed_Chickadee',
+    'Polioptila caerulea': 'Blue-gray_Gnatcatcher',
+    'Pooecetes gramineus': 'Vesper_Sparrow',
+    'Porzana carolina': 'Sora',
+    'Progne subis': 'Purple_Martin',
+    'Protonotaria citrea': 'Prothonotary_Warbler',
+    'Psaltriparus minimus': 'Bushtit',
+    'Quiscalus mexicanus': 'Great-tailed_Grackle',
+    'Quiscalus quiscula': 'Common_Grackle',
+    'Rallus limicola': 'Virginia_Rail',
+    'Recurvirostra americana': 'American_Avocet',
+    'Regulus calendula': 'Ruby-crowned_Kinglet',
+    'Regulus satrapa': 'Golden-crowned_Kinglet',
+    'Riparia riparia': 'Bank_Swallow',
+    'Rynchops niger': 'Black_Skimmer',
+    'Salpinctes obsoletus': 'Rock_Wren',
+    'Sayornis nigricans': 'Black_Phoebe',
+    'Sayornis phoebe': 'Eastern_Phoebe',
+    'Sayornis saya': 'Says_Phoebe',
+    'Scolopax minor': 'American_Woodcock',
+    'Seiurus aurocapilla': 'Ovenbird',
+    'Selasphorus platycercus': 'Broad-tailed_Hummingbird',
+    'Selasphorus rufus': 'Rufous_Hummingbird',
+    'Selasphorus sasin': 'Allens_Hummingbird',
+    'Setophaga americana': 'Northern_Parula',
+    'Setophaga caerulescens': 'Black-throated_Blue_Warbler',
+    'Setophaga castanea': 'Bay-breasted_Warbler',
+    'Setophaga cerulea': 'Cerulean_Warbler',
+    'Setophaga citrina': 'Hooded_Warbler',
+    'Setophaga coronata': 'Yellow-rumped_Warbler',
+    'Setophaga discolor': 'Prairie_Warbler',
+    'Setophaga dominica': 'Yellow-throated_Warbler',
+    'Setophaga fusca': 'Blackburnian_Warbler',
+    'Setophaga magnolia': 'Magnolia_Warbler',
+    'Setophaga nigrescens': 'Black-throated_Gray_Warbler',
+    'Setophaga occidentalis': 'Hermit_Warbler',
+    'Setophaga palmarum': 'Palm_Warbler',
+    'Setophaga pensylvanica': 'Chestnut-sided_Warbler',
+    'Setophaga petechia': 'Northern_Yellow_Warbler',
+    'Setophaga pinus': 'Pine_Warbler',
+    'Setophaga ruticilla': 'American_Redstart',
+    'Setophaga striata': 'Blackpoll_Warbler',
+    'Setophaga tigrina': 'Cape_May_Warbler',
+    'Setophaga townsendi': 'Townsends_Warbler',
+    'Setophaga virens': 'Black-throated_Green_Warbler',
+    'Sialia currucoides': 'Mountain_Bluebird',
+    'Sialia mexicana': 'Western_Bluebird',
+    'Sialia sialis': 'Eastern_Bluebird',
+    'Sitta canadensis': 'Red-breasted_Nuthatch',
+    'Sitta carolinensis': 'White-breasted_Nuthatch',
+    'Sitta pusilla': 'Brown-headed_Nuthatch',
+    'Sitta pygmaea': 'Pygmy_Nuthatch',
+    'Somateria mollissima': 'Common_Eider',
+    'Spatula clypeata': 'Northern_Shoveler',
+    'Spatula discors': 'Blue-winged_Teal',
+    'Sphyrapicus ruber': 'Red-breasted_Sapsucker',
+    'Sphyrapicus thyroideus': 'Williamsons_Sapsucker',
+    'Sphyrapicus varius': 'Yellow-bellied_Sapsucker',
+    'Spinus lawrencei': 'Lawrences_Goldfinch',
+    'Spinus pinus': 'Pine_Siskin',
+    'Spinus psaltria': 'Lesser_Goldfinch',
+    'Spinus tristis': 'American_Goldfinch',
+    'Spiza americana': 'Dickcissel',
+    'Spizella atrogularis': 'Black-chinned_Sparrow',
+    'Spizella breweri': 'Brewers_Sparrow',
+    'Spizella pallida': 'Clay-colored_Sparrow',
+    'Spizella passerina': 'Chipping_Sparrow',
+    'Spizella pusilla': 'Field_Sparrow',
+    'Spizelloides arborea': 'American_Tree_Sparrow',
+    'Stelgidopteryx serripennis': 'Northern_Rough-winged_Swallow',
+    'Stercorarius pomarinus': 'Pomarine_Jaeger',
+    'Sterna forsteri': 'Forsters_Tern',
+    'Sterna hirundo': 'Common_Tern',
+    'Sternula antillarum': 'Least_Tern',
+    'Streptopelia decaocto': 'Eurasian_Collared-Dove',
+    'Strix occidentalis': 'Spotted_Owl',
+    'Strix varia': 'Barred_Owl',
+    'Sturnella magna': 'Eastern_Meadowlark',
+    'Sturnella neglecta': 'Western_Meadowlark',
+    'Sturnus vulgaris': 'European_Starling',
+    'Tachycineta bicolor': 'Tree_Swallow',
+    'Tachycineta thalassina': 'Violet-green_Swallow',
+    'Thalasseus elegans': 'Elegant_Tern',
+    'Thalasseus maximus': 'Royal_Tern',
+    'Thalasseus sandvicensis': 'Sandwich_Tern',
+    'Thryomanes bewickii': 'Bewicks_Wren',
+    'Thryothorus ludovicianus': 'Carolina_Wren',
+    'Toxostoma redivivum': 'California_Thrasher',
+    'Toxostoma rufum': 'Brown_Thrasher',
+    'Tringa flavipes': 'Lesser_Yellowlegs',
+    'Tringa melanoleuca': 'Greater_Yellowlegs',
+    'Tringa semipalmata': 'Prairie_Willet',
+    'Tringa solitaria': 'Solitary_Sandpiper',
+    'Troglodytes aedon': 'Northern_House_Wren',
+    'Troglodytes hiemalis': 'Winter_Wren',
+    'Troglodytes pacificus': 'Pacific_Wren',
+    'Turdus migratorius': 'American_Robin',
+    'Tyrannus forficatus': 'Scissor-tailed_Flycatcher',
+    'Tyrannus tyrannus': 'Eastern_Kingbird',
+    'Tyrannus verticalis': 'Western_Kingbird',
+    'Tyrannus vociferans': 'Cassins_Kingbird',
+    'Tyto alba': 'American_Barn_Owl',
+    'Urile penicillatus': 'Brandts_Cormorant',
+    'Vermivora chrysoptera': 'Golden-winged_Warbler',
+    'Vermivora cyanoptera': 'Blue-winged_Warbler',
+    'Vireo bellii': 'Bells_Vireo',
+    'Vireo cassinii': 'Cassins_Vireo',
+    'Vireo flavifrons': 'Yellow-throated_Vireo',
+    'Vireo gilvus': 'Eastern_Warbling_Vireo',
+    'Vireo griseus': 'White-eyed_Vireo',
+    'Vireo huttoni': 'Huttons_Vireo',
+    'Vireo olivaceus': 'Red-eyed_Vireo',
+    'Vireo philadelphicus': 'Philadelphia_Vireo',
+    'Vireo solitarius': 'Blue-headed_Vireo',
+    'Xanthocephalus xanthocephalus': 'Yellow-headed_Blackbird',
+    'Zenaida asiatica': 'White-winged_Dove',
+    'Zenaida macroura': 'Mourning_Dove',
+    'Zonotrichia albicollis': 'White-throated_Sparrow',
+    'Zonotrichia atricapilla': 'Golden-crowned_Sparrow',
+    'Zonotrichia leucophrys': 'White-crowned_Sparrow',
+    'Zonotrichia querula': 'Harriss_Sparrow'
+  };
+
+  // At-a-glance row in the popout: habitat | food | nesting | behavior | conservation.
+  // Picked from the Wikipedia articles and checked against AVONET, EltonTraits and
+  // NestTrait; conservation is the worldwide IUCN status.
+  var BIRD_TRAITS = {
+    'Acanthis flammea': 'Scrub|Seeds|Shrub|Leaf searcher|Low concern',
+    'Accipiter cooperii': 'Forest|Small animals|Tree|Hunts from above|Low concern',
+    'Accipiter gentilis': 'Forest|Small animals|Tree|Hunts from above|Low concern',
+    'Accipiter striatus': 'Forest|Small animals|Tree|Hunts from above|Low concern',
+    'Actitis macularius': 'Wetlands|Insects|Ground|Wader|Low concern',
+    'Aechmophorus occidentalis': 'Wetlands|Fish|On water|Diver|Low concern',
+    'Aegolius acadicus': 'Forest|Small animals|Tree hole|Hunts from above|Low concern',
+    'Aeronautes saxatalis': 'Rocky places|Insects|Cliff|Feeds in flight|Low concern',
+    'Agelaius phoeniceus': 'Wetlands|Seeds|On water|Ground forager|Low concern',
+    'Aix sponsa': 'Wetlands|Seeds|Tree hole|Surface feeder|Low concern',
+    'Ammodramus savannarum': 'Grassland|Insects|Ground|Ground forager|Low concern',
+    'Amphispiza bilineata': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Anas acuta': 'Wetlands|Seeds|Ground|Surface feeder|Low concern',
+    'Anas crecca': 'Wetlands|Seeds|Ground|Surface feeder|Low concern',
+    'Anas platyrhynchos': 'Wetlands|Omnivore|Ground|Surface feeder|Low concern',
+    'Anas rubripes': 'Wetlands|Omnivore|Ground|Surface feeder|Low concern',
+    'Anhinga anhinga': 'Wetlands|Fish|Tree|Diver|Low concern',
+    'Anser albifrons': 'Grassland|Plants|Ground|Ground forager|Low concern',
+    'Anser caerulescens': 'Grassland|Plants|Ground|Ground forager|Low concern',
+    'Anser rossii': 'Grassland|Plants|Ground|Ground forager|Low concern',
+    'Anthus rubescens': 'Grassland|Insects|Ground|Ground forager|Low concern',
+    'Antigone canadensis': 'Wetlands|Omnivore|On water|Ground forager|Low concern',
+    'Antrostomus carolinensis': 'Forest|Insects|Ground|Feeds in flight|Near threatened',
+    'Antrostomus vociferus': 'Forest|Insects|Ground|Feeds in flight|Near threatened',
+    'Aphelocoma californica': 'Scrub|Omnivore|Tree|Ground forager|Low concern',
+    'Aphelocoma woodhouseii': 'Scrub|Omnivore|Tree|Ground forager|Low concern',
+    'Aquila chrysaetos': 'Rocky places|Small animals|Cliff|Hunts from above|Low concern',
+    'Archilochus alexandri': 'Scrub|Nectar|Tree|Hovers|Low concern',
+    'Archilochus colubris': 'Open woodland|Nectar|Tree|Hovers|Low concern',
+    'Ardea alba': 'Wetlands|Fish|Tree|Wader|Low concern',
+    'Ardea herodias': 'Wetlands|Fish|Tree|Wader|Low concern',
+    'Arenaria interpres': 'Shoreline|Water creatures|Ground|Ground forager|Near threatened',
+    'Artemisiospiza belli': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Asio flammeus': 'Grassland|Small animals|Ground|Hunts from above|Low concern',
+    'Asio otus': 'Open woodland|Small animals|Tree|Hunts from above|Low concern',
+    'Athene cunicularia': 'Grassland|Small animals|Burrow|Hunts from above|Low concern',
+    'Aythya affinis': 'Wetlands|Water creatures|Ground|Diver|Low concern',
+    'Aythya americana': 'Wetlands|Plants|On water|Diver|Low concern',
+    'Aythya collaris': 'Wetlands|Plants|On water|Diver|Low concern',
+    'Aythya marila': 'Wetlands|Water creatures|Ground|Diver|Low concern',
+    'Aythya valisineria': 'Wetlands|Plants|On water|Diver|Low concern',
+    'Baeolophus bicolor': 'Open woodland|Insects|Tree hole|Leaf searcher|Low concern',
+    'Baeolophus inornatus': 'Open woodland|Insects|Tree hole|Leaf searcher|Low concern',
+    'Bartramia longicauda': 'Grassland|Insects|Ground|Ground forager|Low concern',
+    'Bombycilla cedrorum': 'Open woodland|Fruit|Tree|Leaf searcher|Low concern',
+    'Bombycilla garrulus': 'Open woodland|Fruit|Tree|Leaf searcher|Low concern',
+    'Bonasa umbellus': 'Forest|Plants|Ground|Ground forager|Low concern',
+    'Botaurus lentiginosus': 'Wetlands|Fish|On water|Wader|Low concern',
+    'Branta bernicla': 'Shoreline|Plants|Ground|Ground forager|Low concern',
+    'Branta canadensis': 'Grassland|Plants|Ground|Ground forager|Low concern',
+    'Branta hutchinsii': 'Grassland|Plants|Ground|Ground forager|Low concern',
+    'Bubo scandiacus': 'Grassland|Small animals|Ground|Hunts from above|Vulnerable',
+    'Bubo virginianus': 'Open woodland|Small animals|Tree|Hunts from above|Low concern',
+    'Bubulcus ibis': 'Grassland|Insects|Tree|Ground forager|Low concern',
+    'Bucephala albeola': 'Wetlands|Water creatures|Tree hole|Diver|Low concern',
+    'Bucephala clangula': 'Wetlands|Water creatures|Tree hole|Diver|Low concern',
+    'Buteo jamaicensis': 'Open woodland|Small animals|Tree|Hunts from above|Low concern',
+    'Buteo lagopus': 'Grassland|Small animals|Cliff|Hunts from above|Low concern',
+    'Buteo lineatus': 'Forest|Small animals|Tree|Hunts from above|Low concern',
+    'Buteo platypterus': 'Forest|Small animals|Tree|Hunts from above|Low concern',
+    'Buteo regalis': 'Grassland|Small animals|Tree|Hunts from above|Low concern',
+    'Buteo swainsoni': 'Grassland|Small animals|Tree|Hunts from above|Low concern',
+    'Butorides virescens': 'Wetlands|Fish|Tree|Wader|Low concern',
+    'Calamospiza melanocorys': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Calcarius lapponicus': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Calidris alba': 'Shoreline|Water creatures|Ground|Wader|Low concern',
+    'Calidris alpina': 'Shoreline|Water creatures|Ground|Wader|Near threatened',
+    'Calidris bairdii': 'Shoreline|Insects|Ground|Ground forager|Low concern',
+    'Calidris canutus': 'Shoreline|Water creatures|Ground|Wader|Near threatened',
+    'Calidris fuscicollis': 'Wetlands|Water creatures|Ground|Wader|Vulnerable',
+    'Calidris himantopus': 'Wetlands|Insects|Ground|Wader|Near threatened',
+    'Calidris mauri': 'Shoreline|Water creatures|Ground|Wader|Low concern',
+    'Calidris melanotos': 'Wetlands|Insects|Ground|Wader|Low concern',
+    'Calidris minutilla': 'Shoreline|Water creatures|Ground|Wader|Near threatened',
+    'Calidris pusilla': 'Shoreline|Water creatures|Ground|Wader|Near threatened',
+    'Callipepla californica': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Calothorax lucifer': 'Scrub|Nectar|Shrub|Hovers|Low concern',
+    'Calypte anna': 'Open woodland|Nectar|Tree|Hovers|Low concern',
+    'Calypte costae': 'Scrub|Nectar|Shrub|Hovers|Low concern',
+    'Cardellina canadensis': 'Forest|Insects|Ground|Leaf searcher|Low concern',
+    'Cardellina pusilla': 'Scrub|Insects|Ground|Leaf searcher|Low concern',
+    'Cardellina rubrifrons': 'Forest|Insects|Ground|Leaf searcher|Low concern',
+    'Cardinalis cardinalis': 'Open woodland|Seeds|Shrub|Ground forager|Low concern',
+    'Carduelis carduelis': 'Open woodland|Seeds|Tree|Leaf searcher|Low concern',
+    'Cathartes aura': 'Most habitats|Carrion|Ground|Scavenger|Low concern',
+    'Catharus fuscescens': 'Forest|Insects|Ground|Ground forager|Low concern',
+    'Catharus guttatus': 'Forest|Insects|Ground|Ground forager|Low concern',
+    'Catharus minimus': 'Forest|Insects|Shrub|Ground forager|Low concern',
+    'Catharus ustulatus': 'Forest|Insects|Shrub|Ground forager|Low concern',
+    'Catherpes mexicanus': 'Rocky places|Insects|Cliff|Ground forager|Low concern',
+    'Centronyx henslowii': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Certhia americana': 'Forest|Insects|Tree hole|Trunk climber|Low concern',
+    'Chaetura pelagica': 'Towns|Insects|Buildings|Feeds in flight|Vulnerable',
+    'Chaetura vauxi': 'Forest|Insects|Tree hole|Feeds in flight|Low concern',
+    'Charadrius melodus': 'Shoreline|Water creatures|Ground|Ground forager|Near threatened',
+    'Charadrius semipalmatus': 'Shoreline|Water creatures|Ground|Ground forager|Low concern',
+    'Charadrius vociferus': 'Grassland|Insects|Ground|Ground forager|Near threatened',
+    'Chlidonias niger': 'Wetlands|Insects|On water|Feeds in flight|Low concern',
+    'Chondestes grammacus': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Chordeiles minor': 'Towns|Insects|Ground|Feeds in flight|Low concern',
+    'Chroicocephalus philadelphia': 'Shoreline|Fish|Tree|Surface feeder|Low concern',
+    'Cinclus mexicanus': 'Wetlands|Water creatures|Cliff|Diver|Low concern',
+    'Circus hudsonius': 'Grassland|Small animals|Ground|Hunts from above|Low concern',
+    'Cistothorus palustris': 'Wetlands|Insects|On water|Leaf searcher|Low concern',
+    'Cistothorus stellaris': 'Grassland|Insects|Ground|Leaf searcher|Low concern',
+    'Clangula hyemalis': 'Ocean|Water creatures|Ground|Diver|Vulnerable',
+    'Coccothraustes vespertinus': 'Open woodland|Seeds|Tree|Leaf searcher|Vulnerable',
+    'Coccyzus americanus': 'Open woodland|Insects|Shrub|Leaf searcher|Low concern',
+    'Coccyzus erythropthalmus': 'Open woodland|Insects|Shrub|Leaf searcher|Low concern',
+    'Colaptes auratus': 'Open woodland|Insects|Tree hole|Ground forager|Low concern',
+    'Colinus virginianus': 'Grassland|Seeds|Ground|Ground forager|Near threatened',
+    'Columba livia': 'Towns|Seeds|Buildings|Ground forager|Low concern',
+    'Columbina passerina': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Contopus cooperi': 'Forest|Insects|Tree|Perch hunter|Low concern',
+    'Contopus sordidulus': 'Open woodland|Insects|Tree|Perch hunter|Low concern',
+    'Contopus virens': 'Forest|Insects|Tree|Perch hunter|Low concern',
+    'Coragyps atratus': 'Open woodland|Carrion|Ground|Scavenger|Low concern',
+    'Corthylio calendula': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Corvus brachyrhynchos': 'Most habitats|Omnivore|Tree|Ground forager|Low concern',
+    'Corvus corax': 'Rocky places|Omnivore|Cliff|Ground forager|Low concern',
+    'Corvus ossifragus': 'Shoreline|Omnivore|Tree|Ground forager|Low concern',
+    'Cyanocitta cristata': 'Open woodland|Omnivore|Tree|Leaf searcher|Low concern',
+    'Cyanocitta stelleri': 'Forest|Omnivore|Tree|Leaf searcher|Low concern',
+    'Cygnus buccinator': 'Wetlands|Plants|On water|Surface feeder|Low concern',
+    'Cygnus columbianus': 'Wetlands|Plants|Ground|Surface feeder|Low concern',
+    'Cygnus olor': 'Wetlands|Plants|On water|Surface feeder|Low concern',
+    'Cypseloides niger': 'Rocky places|Insects|Cliff|Feeds in flight|Vulnerable',
+    'Dolichonyx oryzivorus': 'Grassland|Seeds|Ground|Ground forager|Near threatened',
+    'Dryobates nuttallii': 'Open woodland|Insects|Tree hole|Trunk climber|Low concern',
+    'Dryobates pubescens': 'Open woodland|Insects|Tree hole|Trunk climber|Low concern',
+    'Dryobates villosus': 'Forest|Insects|Tree hole|Trunk climber|Low concern',
+    'Dryocopus pileatus': 'Forest|Insects|Tree hole|Trunk climber|Low concern',
+    'Dumetella carolinensis': 'Scrub|Omnivore|Shrub|Ground forager|Low concern',
+    'Egretta caerulea': 'Wetlands|Fish|Tree|Wader|Low concern',
+    'Egretta thula': 'Wetlands|Fish|Tree|Wader|Low concern',
+    'Egretta tricolor': 'Shoreline|Fish|Tree|Wader|Low concern',
+    'Elanus leucurus': 'Grassland|Small animals|Tree|Hunts from above|Low concern',
+    'Empidonax alnorum': 'Scrub|Insects|Shrub|Perch hunter|Low concern',
+    'Empidonax difficilis': 'Forest|Insects|Tree|Perch hunter|Low concern',
+    'Empidonax flaviventris': 'Forest|Insects|Ground|Perch hunter|Low concern',
+    'Empidonax hammondii': 'Forest|Insects|Tree|Perch hunter|Low concern',
+    'Empidonax minimus': 'Open woodland|Insects|Tree|Perch hunter|Low concern',
+    'Empidonax oberholseri': 'Open woodland|Insects|Shrub|Perch hunter|Low concern',
+    'Empidonax traillii': 'Scrub|Insects|Shrub|Perch hunter|Low concern',
+    'Empidonax virescens': 'Forest|Insects|Tree|Perch hunter|Low concern',
+    'Empidonax wrightii': 'Scrub|Insects|Shrub|Perch hunter|Low concern',
+    'Eremophila alpestris': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Eudocimus albus': 'Wetlands|Water creatures|Tree|Wader|Low concern',
+    'Euphagus carolinus': 'Wetlands|Insects|Tree|Ground forager|Vulnerable',
+    'Euphagus cyanocephalus': 'Towns|Omnivore|Tree|Ground forager|Near threatened',
+    'Falco columbarius': 'Open woodland|Small animals|Tree|Hunts from above|Low concern',
+    'Falco mexicanus': 'Grassland|Small animals|Cliff|Hunts from above|Low concern',
+    'Falco peregrinus': 'Most habitats|Small animals|Cliff|Hunts from above|Low concern',
+    'Falco sparverius': 'Grassland|Insects|Tree hole|Hunts from above|Low concern',
+    'Fulica americana': 'Wetlands|Plants|On water|Surface feeder|Low concern',
+    'Gallinago delicata': 'Wetlands|Insects|Ground|Wader|Low concern',
+    'Gallinula galeata': 'Wetlands|Omnivore|On water|Surface feeder|Low concern',
+    'Gavia immer': 'Wetlands|Fish|Ground|Diver|Low concern',
+    'Gavia stellata': 'Ocean|Fish|Ground|Diver|Low concern',
+    'Geothlypis formosa': 'Forest|Insects|Ground|Ground forager|Low concern',
+    'Geothlypis philadelphia': 'Scrub|Insects|Ground|Leaf searcher|Low concern',
+    'Geothlypis tolmiei': 'Scrub|Insects|Shrub|Leaf searcher|Low concern',
+    'Geothlypis trichas': 'Wetlands|Insects|Ground|Leaf searcher|Low concern',
+    'Glaucidium gnoma': 'Forest|Small animals|Tree hole|Hunts from above|Low concern',
+    'Gymnogyps californianus': 'Rocky places|Carrion|Cliff|Scavenger|Critically endangered',
+    'Haemorhous mexicanus': 'Towns|Seeds|Buildings|Leaf searcher|Low concern',
+    'Haemorhous purpureus': 'Forest|Seeds|Tree|Leaf searcher|Low concern',
+    'Haliaeetus leucocephalus': 'Wetlands|Fish|Tree|Hunts from above|Low concern',
+    'Helmitheros vermivorum': 'Forest|Insects|Ground|Leaf searcher|Low concern',
+    'Himantopus mexicanus': 'Wetlands|Water creatures|Ground|Wader|Low concern',
+    'Hirundo rustica': 'Grassland|Insects|Buildings|Feeds in flight|Low concern',
+    'Hydroprogne caspia': 'Shoreline|Fish|Ground|Hunts from above|Low concern',
+    'Hylocichla mustelina': 'Forest|Insects|Tree|Ground forager|Low concern',
+    'Icteria virens': 'Scrub|Insects|Shrub|Leaf searcher|Low concern',
+    'Icterus bullockii': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Icterus cucullatus': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Icterus galbula': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Icterus parisorum': 'Scrub|Insects|Tree|Leaf searcher|Low concern',
+    'Icterus spurius': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Ictinia mississippiensis': 'Open woodland|Insects|Tree|Feeds in flight|Low concern',
+    'Ixobrychus exilis': 'Wetlands|Fish|On water|Wader|Low concern',
+    'Ixoreus naevius': 'Forest|Omnivore|Tree|Ground forager|Low concern',
+    'Junco hyemalis': 'Open woodland|Seeds|Ground|Ground forager|Low concern',
+    'Lanius borealis': 'Grassland|Small animals|Tree|Perch hunter|Low concern',
+    'Lanius ludovicianus': 'Grassland|Insects|Shrub|Perch hunter|Near threatened',
+    'Larus argentatus': 'Shoreline|Omnivore|Ground|Surface feeder|Low concern',
+    'Larus californicus': 'Wetlands|Omnivore|Ground|Surface feeder|Low concern',
+    'Larus delawarensis': 'Towns|Omnivore|Ground|Surface feeder|Low concern',
+    'Larus fuscus': 'Shoreline|Omnivore|Ground|Surface feeder|Low concern',
+    'Larus glaucescens': 'Shoreline|Omnivore|Ground|Surface feeder|Low concern',
+    'Larus heermanni': 'Shoreline|Fish|Ground|Surface feeder|Near threatened',
+    'Larus marinus': 'Shoreline|Omnivore|Ground|Surface feeder|Low concern',
+    'Larus occidentalis': 'Shoreline|Omnivore|Ground|Surface feeder|Low concern',
+    'Leiothlypis celata': 'Scrub|Insects|Ground|Leaf searcher|Low concern',
+    'Leiothlypis lucidae': 'Scrub|Insects|Tree hole|Leaf searcher|Low concern',
+    'Leiothlypis peregrina': 'Forest|Insects|Ground|Leaf searcher|Low concern',
+    'Leiothlypis ruficapilla': 'Open woodland|Insects|Ground|Leaf searcher|Low concern',
+    'Leucophaeus atricilla': 'Shoreline|Omnivore|Ground|Surface feeder|Low concern',
+    'Leucophaeus pipixcan': 'Wetlands|Insects|On water|Surface feeder|Low concern',
+    'Leucosticte tephrocotis': 'Rocky places|Seeds|Cliff|Ground forager|Low concern',
+    'Limnodromus griseus': 'Shoreline|Water creatures|Ground|Wader|Vulnerable',
+    'Limnodromus scolopaceus': 'Wetlands|Water creatures|Ground|Wader|Near threatened',
+    'Limnothlypis swainsonii': 'Scrub|Insects|Shrub|Ground forager|Low concern',
+    'Limosa fedoa': 'Shoreline|Water creatures|Ground|Wader|Vulnerable',
+    'Limosa haemastica': 'Shoreline|Water creatures|Ground|Wader|Vulnerable',
+    'Lophodytes cucullatus': 'Wetlands|Fish|Tree hole|Diver|Low concern',
+    'Loxia curvirostra': 'Forest|Seeds|Tree|Leaf searcher|Low concern',
+    'Mareca americana': 'Wetlands|Plants|Ground|Surface feeder|Low concern',
+    'Mareca strepera': 'Wetlands|Plants|Ground|Surface feeder|Low concern',
+    'Megaceryle alcyon': 'Wetlands|Fish|Burrow|Hunts from above|Low concern',
+    'Megascops asio': 'Open woodland|Small animals|Tree hole|Hunts from above|Low concern',
+    'Megascops kennicottii': 'Open woodland|Small animals|Tree hole|Hunts from above|Low concern',
+    'Melanerpes carolinus': 'Forest|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Melanerpes erythrocephalus': 'Open woodland|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Melanerpes formicivorus': 'Open woodland|Seeds|Tree hole|Trunk climber|Low concern',
+    'Melanerpes lewis': 'Open woodland|Insects|Tree hole|Perch hunter|Low concern',
+    'Melanitta americana': 'Ocean|Water creatures|Ground|Diver|Near threatened',
+    'Melanitta perspicillata': 'Ocean|Water creatures|Ground|Diver|Low concern',
+    'Meleagris gallopavo': 'Open woodland|Seeds|Ground|Ground forager|Low concern',
+    'Melospiza georgiana': 'Wetlands|Seeds|On water|Ground forager|Low concern',
+    'Melospiza lincolnii': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Melospiza melodia': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Melozone aberti': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Melozone crissalis': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Melozone fusca': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Mergus merganser': 'Wetlands|Fish|Tree hole|Diver|Low concern',
+    'Mergus serrator': 'Ocean|Fish|Ground|Diver|Low concern',
+    'Mimus polyglottos': 'Towns|Omnivore|Shrub|Ground forager|Low concern',
+    'Mniotilta varia': 'Forest|Insects|Ground|Trunk climber|Low concern',
+    'Molothrus ater': "Grassland|Seeds|Other birds' nests|Ground forager|Low concern",
+    'Myadestes townsendi': 'Open woodland|Fruit|Ground|Leaf searcher|Low concern',
+    'Mycteria americana': 'Wetlands|Fish|Tree|Wader|Low concern',
+    'Myiarchus cinerascens': 'Open woodland|Insects|Tree hole|Perch hunter|Low concern',
+    'Myiarchus crinitus': 'Forest|Insects|Tree hole|Perch hunter|Low concern',
+    'Nannopterum auritum': 'Wetlands|Fish|Tree|Diver|Low concern',
+    'Nucifraga columbiana': 'Forest|Seeds|Tree|Leaf searcher|Low concern',
+    'Numenius americanus': 'Grassland|Insects|Ground|Ground forager|Low concern',
+    'Numenius phaeopus': 'Shoreline|Water creatures|Ground|Wader|Low concern',
+    'Nycticorax nycticorax': 'Wetlands|Fish|Tree|Wader|Low concern',
+    'Oreothlypis ruficapilla': 'Open woodland|Insects|Ground|Leaf searcher|Low concern',
+    'Oxyura jamaicensis': 'Wetlands|Water creatures|On water|Diver|Low concern',
+    'Pandion haliaetus': 'Wetlands|Fish|Tree|Hunts from above|Low concern',
+    'Parkesia motacilla': 'Forest|Water creatures|Ground|Ground forager|Low concern',
+    'Parkesia noveboracensis': 'Wetlands|Water creatures|Ground|Ground forager|Low concern',
+    'Passer domesticus': 'Towns|Seeds|Buildings|Ground forager|Low concern',
+    'Passer montanus': 'Open woodland|Seeds|Tree hole|Ground forager|Low concern',
+    'Passerculus sandwichensis': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Passerella iliaca': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Passerina amoena': 'Scrub|Omnivore|Shrub|Ground forager|Low concern',
+    'Passerina caerulea': 'Scrub|Omnivore|Shrub|Ground forager|Low concern',
+    'Passerina cyanea': 'Scrub|Omnivore|Shrub|Ground forager|Low concern',
+    'Patagioenas fasciata': 'Forest|Seeds|Tree|Leaf searcher|Low concern',
+    'Pelecanus erythrorhynchos': 'Wetlands|Fish|Ground|Surface feeder|Low concern',
+    'Pelecanus occidentalis': 'Shoreline|Fish|Tree|Hunts from above|Low concern',
+    'Perisoreus canadensis': 'Forest|Omnivore|Tree|Leaf searcher|Low concern',
+    'Petrochelidon pyrrhonota': 'Grassland|Insects|Buildings|Feeds in flight|Low concern',
+    'Peucaea aestivalis': 'Open woodland|Seeds|Ground|Ground forager|Near threatened',
+    'Phainopepla nitens': 'Scrub|Fruit|Tree|Leaf searcher|Low concern',
+    'Phalacrocorax auritus': 'Wetlands|Fish|Tree|Diver|Low concern',
+    'Phalaenoptilus nuttallii': 'Scrub|Insects|Ground|Feeds in flight|Low concern',
+    'Phalaropus tricolor': 'Wetlands|Water creatures|Ground|Surface feeder|Low concern',
+    'Phasianus colchicus': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Pheucticus ludovicianus': 'Open woodland|Omnivore|Tree|Leaf searcher|Low concern',
+    'Pheucticus melanocephalus': 'Open woodland|Omnivore|Tree|Leaf searcher|Low concern',
+    'Pica nuttalli': 'Open woodland|Omnivore|Tree|Ground forager|Vulnerable',
+    'Picoides arcticus': 'Forest|Insects|Tree hole|Trunk climber|Low concern',
+    'Pinicola enucleator': 'Forest|Fruit|Tree|Leaf searcher|Low concern',
+    'Pipilo chlorurus': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Pipilo erythrophthalmus': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Pipilo maculatus': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Piranga ludoviciana': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Piranga olivacea': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Piranga rubra': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Plectrophenax nivalis': 'Grassland|Seeds|Cliff|Ground forager|Low concern',
+    'Plegadis chihi': 'Wetlands|Water creatures|On water|Wader|Low concern',
+    'Plegadis falcinellus': 'Wetlands|Water creatures|On water|Wader|Low concern',
+    'Pluvialis dominica': 'Grassland|Insects|Ground|Ground forager|Low concern',
+    'Pluvialis squatarola': 'Shoreline|Water creatures|Ground|Ground forager|Vulnerable',
+    'Podiceps auritus': 'Wetlands|Water creatures|On water|Diver|Vulnerable',
+    'Podiceps nigricollis': 'Wetlands|Water creatures|On water|Diver|Low concern',
+    'Podilymbus podiceps': 'Wetlands|Water creatures|On water|Diver|Low concern',
+    'Poecile atricapillus': 'Open woodland|Insects|Tree hole|Leaf searcher|Low concern',
+    'Poecile carolinensis': 'Open woodland|Insects|Tree hole|Leaf searcher|Low concern',
+    'Poecile gambeli': 'Forest|Insects|Tree hole|Leaf searcher|Low concern',
+    'Poecile rufescens': 'Forest|Insects|Tree hole|Leaf searcher|Low concern',
+    'Polioptila caerulea': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Pooecetes gramineus': 'Grassland|Seeds|Ground|Ground forager|Low concern',
+    'Porzana carolina': 'Wetlands|Omnivore|On water|Wader|Low concern',
+    'Progne subis': 'Towns|Insects|Tree hole|Feeds in flight|Low concern',
+    'Protonotaria citrea': 'Wetlands|Insects|Tree hole|Leaf searcher|Low concern',
+    'Psaltriparus minimus': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Quiscalus mexicanus': 'Towns|Omnivore|Tree|Ground forager|Low concern',
+    'Quiscalus quiscula': 'Open woodland|Omnivore|Tree|Ground forager|Near threatened',
+    'Rallus limicola': 'Wetlands|Water creatures|On water|Wader|Low concern',
+    'Recurvirostra americana': 'Wetlands|Water creatures|Ground|Wader|Low concern',
+    'Regulus calendula': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Regulus satrapa': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Riparia riparia': 'Wetlands|Insects|Burrow|Feeds in flight|Low concern',
+    'Rynchops niger': 'Shoreline|Fish|Ground|Surface feeder|Low concern',
+    'Salpinctes obsoletus': 'Rocky places|Insects|Cliff|Ground forager|Low concern',
+    'Sayornis nigricans': 'Wetlands|Insects|Buildings|Perch hunter|Low concern',
+    'Sayornis phoebe': 'Open woodland|Insects|Buildings|Perch hunter|Low concern',
+    'Sayornis saya': 'Scrub|Insects|Cliff|Perch hunter|Low concern',
+    'Scolopax minor': 'Scrub|Insects|Ground|Ground forager|Low concern',
+    'Seiurus aurocapilla': 'Forest|Insects|Ground|Ground forager|Low concern',
+    'Selasphorus platycercus': 'Open woodland|Nectar|Tree|Hovers|Low concern',
+    'Selasphorus rufus': 'Open woodland|Nectar|Tree|Hovers|Near threatened',
+    'Selasphorus sasin': 'Scrub|Nectar|Shrub|Hovers|Low concern',
+    'Setophaga americana': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga caerulescens': 'Forest|Insects|Shrub|Leaf searcher|Low concern',
+    'Setophaga castanea': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga cerulea': 'Forest|Insects|Tree|Leaf searcher|Near threatened',
+    'Setophaga citrina': 'Forest|Insects|Shrub|Leaf searcher|Low concern',
+    'Setophaga coronata': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga discolor': 'Scrub|Insects|Shrub|Leaf searcher|Low concern',
+    'Setophaga dominica': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga fusca': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga magnolia': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga nigrescens': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga occidentalis': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga palmarum': 'Scrub|Insects|Ground|Ground forager|Low concern',
+    'Setophaga pensylvanica': 'Scrub|Insects|Shrub|Leaf searcher|Low concern',
+    'Setophaga petechia': 'Scrub|Insects|Shrub|Leaf searcher|Low concern',
+    'Setophaga pinus': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga ruticilla': 'Open woodland|Insects|Shrub|Perch hunter|Low concern',
+    'Setophaga striata': 'Forest|Insects|Tree|Leaf searcher|Near threatened',
+    'Setophaga tigrina': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga townsendi': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Setophaga virens': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Sialia currucoides': 'Grassland|Insects|Tree hole|Perch hunter|Low concern',
+    'Sialia mexicana': 'Open woodland|Insects|Tree hole|Perch hunter|Low concern',
+    'Sialia sialis': 'Open woodland|Insects|Tree hole|Perch hunter|Low concern',
+    'Sitta canadensis': 'Forest|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Sitta carolinensis': 'Open woodland|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Sitta pusilla': 'Forest|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Sitta pygmaea': 'Forest|Omnivore|Tree hole|Leaf searcher|Low concern',
+    'Somateria mollissima': 'Ocean|Water creatures|Ground|Diver|Near threatened',
+    'Spatula clypeata': 'Wetlands|Water creatures|Ground|Surface feeder|Low concern',
+    'Spatula discors': 'Wetlands|Plants|Ground|Surface feeder|Low concern',
+    'Sphyrapicus ruber': 'Forest|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Sphyrapicus thyroideus': 'Forest|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Sphyrapicus varius': 'Forest|Omnivore|Tree hole|Trunk climber|Low concern',
+    'Spinus lawrencei': 'Open woodland|Seeds|Tree|Leaf searcher|Low concern',
+    'Spinus pinus': 'Forest|Seeds|Tree|Leaf searcher|Low concern',
+    'Spinus psaltria': 'Open woodland|Seeds|Shrub|Leaf searcher|Low concern',
+    'Spinus tristis': 'Open woodland|Seeds|Shrub|Leaf searcher|Low concern',
+    'Spiza americana': 'Grassland|Omnivore|Shrub|Ground forager|Low concern',
+    'Spizella atrogularis': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Spizella breweri': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Spizella pallida': 'Scrub|Seeds|Shrub|Ground forager|Low concern',
+    'Spizella passerina': 'Open woodland|Seeds|Tree|Ground forager|Low concern',
+    'Spizella pusilla': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Spizelloides arborea': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Stelgidopteryx serripennis': 'Wetlands|Insects|Burrow|Feeds in flight|Low concern',
+    'Stercorarius pomarinus': 'Ocean|Fish|Ground|Surface feeder|Low concern',
+    'Sterna forsteri': 'Wetlands|Fish|On water|Hunts from above|Low concern',
+    'Sterna hirundo': 'Shoreline|Fish|Ground|Hunts from above|Low concern',
+    'Sternula antillarum': 'Shoreline|Fish|Ground|Hunts from above|Low concern',
+    'Streptopelia decaocto': 'Towns|Seeds|Tree|Ground forager|Low concern',
+    'Strix occidentalis': 'Forest|Small animals|Tree hole|Hunts from above|Near threatened',
+    'Strix varia': 'Forest|Small animals|Tree hole|Hunts from above|Low concern',
+    'Sturnella magna': 'Grassland|Insects|Ground|Ground forager|Near threatened',
+    'Sturnella neglecta': 'Grassland|Insects|Ground|Ground forager|Low concern',
+    'Sturnus vulgaris': 'Towns|Omnivore|Tree hole|Ground forager|Low concern',
+    'Tachycineta bicolor': 'Wetlands|Insects|Tree hole|Feeds in flight|Low concern',
+    'Tachycineta thalassina': 'Open woodland|Insects|Tree hole|Feeds in flight|Low concern',
+    'Thalasseus elegans': 'Shoreline|Fish|Ground|Hunts from above|Near threatened',
+    'Thalasseus maximus': 'Shoreline|Fish|Ground|Hunts from above|Low concern',
+    'Thalasseus sandvicensis': 'Shoreline|Fish|Ground|Hunts from above|Low concern',
+    'Thryomanes bewickii': 'Scrub|Insects|Tree hole|Leaf searcher|Low concern',
+    'Thryothorus ludovicianus': 'Open woodland|Insects|Tree hole|Ground forager|Low concern',
+    'Toxostoma redivivum': 'Scrub|Omnivore|Shrub|Ground forager|Low concern',
+    'Toxostoma rufum': 'Scrub|Omnivore|Shrub|Ground forager|Low concern',
+    'Tringa flavipes': 'Wetlands|Water creatures|Ground|Wader|Vulnerable',
+    'Tringa melanoleuca': 'Wetlands|Water creatures|Ground|Wader|Near threatened',
+    'Tringa semipalmata': 'Shoreline|Water creatures|Ground|Wader|Low concern',
+    'Tringa solitaria': 'Wetlands|Water creatures|Tree|Wader|Low concern',
+    'Troglodytes aedon': 'Open woodland|Insects|Tree hole|Leaf searcher|Low concern',
+    'Troglodytes hiemalis': 'Forest|Insects|Tree hole|Ground forager|Low concern',
+    'Troglodytes pacificus': 'Forest|Insects|Tree hole|Ground forager|Low concern',
+    'Turdus migratorius': 'Most habitats|Omnivore|Tree|Ground forager|Low concern',
+    'Tyrannus forficatus': 'Open woodland|Insects|Tree|Perch hunter|Low concern',
+    'Tyrannus tyrannus': 'Open woodland|Insects|Tree|Perch hunter|Low concern',
+    'Tyrannus verticalis': 'Open woodland|Insects|Tree|Perch hunter|Low concern',
+    'Tyrannus vociferans': 'Open woodland|Insects|Tree|Perch hunter|Low concern',
+    'Tyto alba': 'Grassland|Small animals|Buildings|Hunts from above|Low concern',
+    'Urile penicillatus': 'Ocean|Fish|Cliff|Diver|Low concern',
+    'Vermivora chrysoptera': 'Scrub|Insects|Ground|Leaf searcher|Near threatened',
+    'Vermivora cyanoptera': 'Scrub|Insects|Ground|Leaf searcher|Low concern',
+    'Vireo bellii': 'Scrub|Insects|Shrub|Leaf searcher|Low concern',
+    'Vireo cassinii': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Vireo flavifrons': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Vireo gilvus': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Vireo griseus': 'Scrub|Insects|Shrub|Leaf searcher|Low concern',
+    'Vireo huttoni': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Vireo olivaceus': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Vireo philadelphicus': 'Open woodland|Insects|Tree|Leaf searcher|Low concern',
+    'Vireo solitarius': 'Forest|Insects|Tree|Leaf searcher|Low concern',
+    'Xanthocephalus xanthocephalus': 'Wetlands|Seeds|On water|Ground forager|Low concern',
+    'Zenaida asiatica': 'Scrub|Seeds|Tree|Ground forager|Low concern',
+    'Zenaida macroura': 'Most habitats|Seeds|Tree|Ground forager|Low concern',
+    'Zonotrichia albicollis': 'Open woodland|Seeds|Ground|Ground forager|Low concern',
+    'Zonotrichia atricapilla': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Zonotrichia leucophrys': 'Scrub|Seeds|Ground|Ground forager|Low concern',
+    'Zonotrichia querula': 'Scrub|Seeds|Ground|Ground forager|Near threatened'
+  };
+  var TRAIT_ICONS = {
+    'Forest': '<path d="M11 4l5 8h-2.500l5 8h-15l5-8H6zM11 20v7M23.5 11l3.5 5.500h-2l3.5 5.500h-7.500M23.5 22v5M3 27h26"/>',
+    'Open woodland': '<path d="M3 26c6-5 11-5 15-2 4-3 7-3 11-1"/><path d="M11 22.500v-6"/><circle cx="11" cy="11.5" r="5"/><circle cx="24" cy="9" r="2.5"/>',
+    'Scrub': '<path d="M3 27h26M12 27c0-6-2-9-6-12M12 27c0-7 .5-11 2-17M12 27c1-5 3-8 7-10M8.5 18l-.5-5M13 16l-3-4M24 27c0-3-1-5-3-6M24 27c0-4 .5-6 2-8"/><circle cx="5" cy="14" r="1.3"/><circle cx="8" cy="11.5" r="1.3"/><circle cx="14.5" cy="8.5" r="1.3"/><circle cx="20.5" cy="16" r="1.3"/><circle cx="26.5" cy="17.5" r="1.3"/>',
+    'Grassland': '<path d="M3 27h26M8 27c0-6-1-9-4-12M8 27c0-8 1-12 4-16M16 27c0-7-1-10-3-13M16 27c0-9 1-14 4-20M24 27c0-6-1-9-3-12M24 27c0-7 1-10 4-14"/>',
+    'Wetlands': '<path d="M11 23v-8M20 23V12M11 23c-.5-4-2.5-6-5.5-7M20 23c.5-5 2.5-8 6-9.5"/><rect x="9.4" y="7.5" width="3.2" height="7.5" rx="1.6" fill="currentColor"/><rect x="18.4" y="4" width="3.2" height="8" rx="1.6" fill="currentColor"/><path d="M3 27c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/>',
+    'Shoreline': '<path d="M29 13c-9 1.5-16 6-20 14h20z"/><path d="M3 11c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4-1.7 6-.3M3 17c2-1.7 4-1.7 6 0 1.2 1 2.2 1.3 3.3 1.200M3 23c1.5-1.2 3-1.5 4.5-.8"/><path d="M19 23.500h.01M24 20h.01M24.5 24h.01"/>',
+    'Ocean': '<path d="M3 10c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/><path d="M3 16.5c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/><path d="M3 23c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/>',
+    'Rocky places': '<path d="M3 27l7.5-14 4 5.500L20 5l9 22zM10.5 13l1 6.500M20 5l-1.5 9 3.5 4.5"/>',
+    'Towns': '<path d="M3 27h26M6 27V13l5-4 5 4v14M16 27V6h9v21"/><path d="M11 27v-5M19.5 11h2M19.5 16h2M19.5 21h2"/>',
+    'Most habitats': '<circle cx="16" cy="16" r="12"/><path d="M5 20.500l6-9 4.5 6 3-3.5 8 7M7.5 24.500c2-1.3 4-1.3 6 0s4.5 1.3 7.5-.3"/><circle cx="20.5" cy="9.5" r="1.8"/>',
+    'Insects': '<ellipse cx="16" cy="19" rx="5" ry="7.5"/><circle cx="16" cy="8.5" r="3"/><path d="M16 12v14M11 16l-5-3M11 20H5M11.5 23.500L7 27M21 16l5-3M21 20h6M20.5 23.500L25 27M14.5 6L12 3M17.5 6L20 3"/>',
+    'Seeds': '<path d="M16 4c3.5 4.5 5 7.5 5 10.500a5 5 0 0 1-10 0C11 11.5 12.5 8.5 16 4zM16 9v6"/><g transform="rotate(-18 8 23)"><path d="M8 15.500c2.6 3.3 3.7 5.5 3.7 7.700a3.7 3.7 0 0 1-7.4 0c0-2.2 1.1-4.4 3.7-7.700zM8 20v3.5"/></g><g transform="rotate(18 24 23)"><path d="M24 15.500c2.6 3.3 3.7 5.5 3.7 7.700a3.7 3.7 0 0 1-7.4 0c0-2.2 1.1-4.4 3.7-7.700zM24 20v3.5"/></g>',
+    'Fruit': '<circle cx="9.5" cy="22.5" r="5"/><circle cx="21.5" cy="23" r="5"/><path d="M9.5 17.500C10.5 11.5 13.5 7.5 18 5c0 5 1 9 3 13M18 5c4-1.5 7.5-.5 10 3-4.5 2.5-8 1.5-10-3zM7.5 21c.4-.8 1-1.2 1.8-1.3"/>',
+    'Nectar': '<g><path d="M16 11c-2.5-2-3-5.5 0-8 3 2.5 2.5 6 0 8z"/><path d="M16 11c-2.5-2-3-5.5 0-8 3 2.5 2.5 6 0 8z" transform="rotate(72 16 12.5)"/><path d="M16 11c-2.5-2-3-5.5 0-8 3 2.5 2.5 6 0 8z" transform="rotate(144 16 12.5)"/><path d="M16 11c-2.5-2-3-5.5 0-8 3 2.5 2.5 6 0 8z" transform="rotate(216 16 12.5)"/><path d="M16 11c-2.5-2-3-5.5 0-8 3 2.5 2.5 6 0 8z" transform="rotate(288 16 12.5)"/></g><circle cx="16" cy="12.5" r="1.5" fill="currentColor"/><path d="M16 20v8.500M16 26.500c3.5 0 5.5-1.5 6.5-4.5-3.5 0-5.5 1.5-6.5 4.500z"/>',
+    'Plants': '<path d="M16 28.500V11M16 18.500C10 18.5 6.5 15.5 5.5 10c6 0 9.5 3 10.5 8.500zM16 24.500c6 0 9.5-3 10.5-8.5-6 0-9.5 3-10.5 8.500zM16 11c-2.5-2.7-2.5-5.3 0-8 2.5 2.7 2.5 5.3 0 8z"/>',
+    'Fish': '<path d="M3.5 16c5-7 13-7.5 19-1.500l6-5c-1.5 4.5-1.5 8.5 0 13l-6-5c-6 6-14 5.5-19-1.500z"/><path d="M13.5 12c1.5 2.5 1.5 5.5 0 8"/><circle cx="8.5" cy="14.7" r=".9" fill="currentColor"/>',
+    'Water creatures': '<path d="M13 25.500L4.5 16C4 9 9 5 16 5s12 4 11.5 11L19 25.500zM13 25.500l-2 2.500h10l-2-2.500M14 25.500L9.5 8M16 25.500V5M18 25.500L22.5 8"/>',
+    'Small animals': '<path d="M6 25c-1-7 3-12 9.5-12 3 0 5.5 1 7.5 3.500l5.5 5c.5 2-1.5 3.5-4 3.500zM6 22C2 20.5 2 14 6.5 11"/><circle cx="18.5" cy="12" r="3.2"/><circle cx="23.5" cy="19" r=".9" fill="currentColor"/>',
+    'Carrion': '<path d="M11 18l7-7a3.6 3.6 0 1 1 5.5-3.500A3.6 3.6 0 1 1 21 14l-7 7a3.6 3.6 0 1 1-5.5 3.500A3.6 3.6 0 1 1 11 18z"/>',
+    'Omnivore': '<circle cx="8" cy="22" r="4"/><circle cx="17" cy="24" r="4"/><path d="M8.5 18C10 12 13 8 18 5c-1 6-1 10-1 15"/><path d="M18 5c4-1 7 0 9 3-4 2-7 1-9-3z"/><path d="M23 16.500l6 3M23 20l6-4"/><ellipse cx="26" cy="18" rx="2" ry="3.5" fill="currentColor"/>',
+    'Tree': '<path d="M16 28V15M16 22l-5-4M16 19l4.5-3.500M11 28h10"/><path d="M9.5 20a5.5 5.5 0 0 1-1-10.5 7.5 7.5 0 0 1 15 0 5.5 5.5 0 0 1-1 10.5"/>',
+    'Shrub': '<path d="M7.5 23a4.8 4.8 0 0 1-1-9.4 5.5 5.5 0 0 1 7.5-4.8 5.5 5.5 0 0 1 9.5 2.7 5.2 5.2 0 0 1 1 11.500zM16 27v-9M16 22l-4-4M16 20.500l4-4M3 27h26"/>',
+    'Ground': '<path d="M5 18h22c0 5.5-4.5 9-11 9S5 23.5 5 18zM9.5 18c0-3.5 1.3-5.5 3.2-5.500S16 14.5 16 18c0-3.5 1.3-5.5 3.2-5.500s3.3 2 3.3 5.500M9 22l5 1.500M17.5 22l5.5-1M3 27h26"/>',
+    'Tree hole': '<path d="M10 3c.8 9 0 17-3 25M22 3c-.8 9 0 17 3 25M22 11l6-5M13.5 3v2.500M12.5 24v3.500M19.5 23v4"/><ellipse cx="16" cy="14" rx="3.3" ry="4.5" fill="currentColor"/>',
+    'Burrow': '<path d="M3 10h26M7 10L5.5 6.500M10 10V6M22 10V6M25 10l1.5-3.500M3 27h26M6 15h2M5 21h2.500M25 14.500h2M25 21.500h2M9 25.500h2M21.5 25.500h2"/><ellipse cx="16" cy="18.5" rx="5.5" ry="4.5" fill="currentColor"/>',
+    'Cliff': '<path d="M4 4h8v12h14v5h-6v7H4M4 10h4M4 22h7M16 25h-4"/><path d="M14.5 11.500h9c0 2.7-1.8 4.5-4.5 4.500s-4.5-1.8-4.5-4.500zM16.8 11.500c0-2.2.8-3.5 2.2-3.500s2.2 1.3 2.2 3.5"/>',
+    'On water': '<path d="M7 16h18c0 4-3.5 6.5-9 6.500S7 20 7 16zM11 16c0-3 1-4.8 2.5-4.800S16 13 16 16c0-3 1-4.8 2.5-4.800S21 13 21 16M4.5 23V8M27.5 23V6M4.5 14C4 11.5 3.5 10.5 2.5 9.500M27.5 13c.3-2 .8-3 2-4"/><path d="M3 26.5c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/>',
+    'Buildings': '<path d="M3 15L16 4.5 29 15M6.5 12.500V27h19V12.500M3 27h26M22 9V4.500h3v7M13 27v-6.500h6V27"/><path d="M13 13.500h6c0 2-1.2 3.2-3 3.200s-3-1.2-3-3.200z"/>',
+    "Other birds' nests": '<path d="M4 18h24c0 5.5-5 9-12 9S4 23.5 4 18zM7 18c0-3 1-4.7 2.7-4.700S12 15 12 18M20 18c0-3 1-4.7 2.5-4.700S25 15 25 18M8 22l5 1.500M18 23.500l6-2"/><path d="M11.5 18c0-5.5 1.7-9 4.5-9s4.5 3.5 4.5 9z" fill="currentColor"/>',
+    'Ground forager': '<path d="M4 27h24M7 27l-1.5-4M10 27v-3.500M24 27l1.5-4M21.5 27v-3.5"/><path d="M4 11l7 1.500C13 9 18 8.5 21 11c2 1.5 3 4 5.5 8-3-.5-4-1-5-2-2 3.5-6.5 4-9.5 1.5-2.5-1-5-3.5-8-7.500z"/><path d="M15 20.500V27M18 20v7"/><circle cx="22" cy="14.5" r=".7" fill="currentColor"/>',
+    'Leaf searcher': '<g transform="translate(-2.5 -4.5)"><path d="M4 11l7 1.500C13 9 18 8.5 21 11c2 1.5 3 4 5.5 8-3-.5-4-1-5-2-2 3.5-6.5 4-9.5 1.5-2.5-1-5-3.5-8-7.500z"/><circle cx="22" cy="14.5" r=".7" fill="currentColor"/></g><path d="M12.5 16l-.5 5M15.5 15.500l.5 6M2.5 20.500c8 .5 16 1.5 25 6M25 25c-1-3.5.3-6 4-7.5.8 4-.5 6.5-4 7.500zM8 21c-1.5 3-.8 5.3 2 7 1.5-3 .8-5.3-2-7zM18 22.500c-1 2.8-.3 4.8 2.3 6.3 1-2.8.3-4.8-2.3-6.300z"/>',
+    'Trunk climber': '<path d="M22 3c-.5 9-.5 17 .5 26M28.5 3c-.3 9-.3 17 .5 26M25.5 8v4M25.3 18v5"/><g transform="translate(-2.5 2) rotate(-84 16 16) scale(.92)"><path d="M4 11l7 1.500C13 9 18 8.5 21 11c2 1.5 3 4 5.5 8-3-.5-4-1-5-2-2 3.5-6.5 4-9.5 1.5-2.5-1-5-3.5-8-7.500z"/><circle cx="22" cy="14.5" r=".7" fill="currentColor"/></g><path d="M18.8 18h3.200M18.5 21h3.5"/>',
+    'Perch hunter': '<g transform="translate(-3.5 2) rotate(-24 16 14) scale(.95)"><path d="M4 11l7 1.500C13 9 18 8.5 21 11c2 1.5 3 4 5.5 8-3-.5-4-1-5-2-2 3.5-6.5 4-9.5 1.5-2.5-1-5-3.5-8-7.500z"/><circle cx="22" cy="14.5" r=".7" fill="currentColor"/></g><path d="M3 25.500c8-1.5 15-1.5 22 1M12 20.500v3.800M15.5 20v4.3"/><circle cx="27" cy="7" r="1.3" fill="currentColor"/><path d="M26 5.500l-2-1.500M28 5.500l2-1.5"/>',
+    'Feeds in flight': '<path d="M2.5 10c6-2 10 0 13.5 5 3.5-5 7.5-7 13.5-5-5 1-8 4-10.5 8.500L16 27l-3-8.500C10.5 14 7.5 11 2.5 10z"/>',
+    'Scavenger': '<path d="M3 12c4-2 8-2 13 1 5-3 9-3 13-1-4 0-7 1-10 3l-3 2-3-2c-3-2-6-3-10-3z"/><path d="M6 22a10 4 0 0 0 20 0" stroke-dasharray="2 2.5"/><path d="M10 29h12"/>',
+    'Hunts from above': '<path d="M2.5 6c5.5-1.5 9.5 0 13.5 3.500C20 6 24 4.5 29.5 6c-4.5 1.5-7.5 4-9.5 7.500l-4 3-4-3C10 10 7 7.5 2.5 6zM16 19.500v6M13 23l3 3 3-3M8 29h16"/>',
+    'Hovers': '<path d="M16 8.500a3.5 3.5 0 0 1 6.5.5l7-1.5-7 3.500c0 7-4.5 11.5-10 13.500L7 29l2-7c1-4 3-6.5 5.5-8.5"/><path d="M17.5 15C10 15 5 11 3 3.500c6 .5 11 3.5 13 7.5"/><circle cx="19.7" cy="9.7" r=".7" fill="currentColor"/>',
+    'Wader': '<path d="M4 13.500c4-2.5 8.5-2.5 12-.5 2.5-1.5 2-4.5 2-6.500a2.7 2.7 0 0 1 5.3-.800l5.7 3.3-5.5-.500c.3 5.5-1 10.5-6 11.500C12 20.5 8 18 4 13.500z"/><path d="M12.5 19.700V27M16.5 20v7"/><circle cx="20.7" cy="6.3" r=".7" fill="currentColor"/><path d="M3 28c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/>',
+    'Diver': '<path d="M3 6c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/><g transform="translate(1 6.5) rotate(22 16 14) scale(.92)"><path d="M4 11l7 1.500C13 9 18 8.5 21 11c2 1.5 3 4 5.5 8-3-.5-4-1-5-2-2 3.5-6.5 4-9.5 1.5-2.5-1-5-3.5-8-7.500z"/><circle cx="22" cy="14.5" r=".7" fill="currentColor"/></g><circle cx="25" cy="13" r="1.3"/><circle cx="22" cy="10" r=".8"/>',
+    'Surface feeder': '<path d="M3 14c3 1.5 6.5 1.7 10 1 2.5-.5 4-1.8 4-4v-1a4 4 0 0 1 8-.5l4.5 2-4.5 1.200c0 2 1.5 3 1.5 5.3 0 3.5-3 5.5-7 5.500h-6C8 23.5 4 20 3 14z"/><circle cx="21" cy="9.7" r=".8" fill="currentColor"/><path d="M3 27.5c2.2-1.8 4.3-1.8 6.5 0s4.3 1.8 6.5 0 4.3-1.8 6.5 0 4.3 1.8 6.5 0"/>'
+  };
+  var CONCERN_LEVELS = { 'Low concern': 1, 'Near threatened': 2, 'Vulnerable': 3, 'Endangered': 3, 'Critically endangered': 3 };
+  function traitIcon(label) {
+    var concern = CONCERN_LEVELS[label];
+    var art = TRAIT_ICONS[label] || '';
+    if (concern) {
+      art = [1, 2, 3].map(function (level) {
+        return '<rect x="' + (8.5 * level - 4.5) + '" y="' + (25 - 6.5 * level) + '" width="6" height="' + (6.5 * level + 2) +
+          '" rx="1"' + (level <= concern ? ' fill="currentColor"' : '') + '/>';
+      }).join('');
+    }
+    return '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + art + '</svg>';
+  }
+  function renderTraits(sci) {
+    var row = document.getElementById('modalTraits');
+    var traits = BIRD_TRAITS[sci];
+    if (!row) return;
+    row.hidden = !traits;
+    row.innerHTML = !traits ? '' : traits.split('|').map(function (label, i) {
+      var concern = CONCERN_LEVELS[label];
+      return '<li' + (concern > 1 ? ' data-concern="' + concern + '"' : '') + '>' + traitIcon(label) +
+        '<span>' + ['Habitat', 'Food', 'Nesting', 'Behavior', 'Conservation'][i] + '</span><b>' + escHtml(label) + '</b></li>';
+    }).join('');
+  }
+
+  var WIKI_PAGE_FIX = {
+    'Larus argentatus': 'American_herring_gull',
+    'Numenius phaeopus': 'Hudsonian_whimbrel',
+    'Setophaga petechia': 'American_yellow_warbler',
+    'Thalasseus sandvicensis': "Cabot's_tern",
+    'Tyto alba': 'American_barn_owl'
+  };
   function wikiUrl(sci) {
-    return 'https://en.wikipedia.org/wiki/' + encodeURIComponent(sci.replace(/ /g, '_'));
+    // A few scientific names lead Wikipedia to the Old World bird; send these
+    // to the North American one instead (same articles the About text uses).
+    var page = WIKI_PAGE_FIX[sci] || sci.replace(/ /g, '_');
+    return 'https://en.wikipedia.org/wiki/' + encodeURIComponent(page);
   }
   function ebirdUrl(sci) {
     var code = EBIRD_CODES[sci];
     return code ? 'https://ebird.org/species/' + code : '';
+  }
+  function allAboutBirdsUrl(sci) {
+    var page = ALL_ABOUT_BIRDS_PAGES[sci];
+    return page ? 'https://www.allaboutbirds.org/guide/' + page + '/overview' : '';
   }
 
   // Tiny inline icons - monochrome, ink-only, match the page palette.
@@ -5541,22 +6961,22 @@
     btn.setAttribute('data-state', state);
     if (state === 'playing') {
       btn.setAttribute('data-active', 'true');
-      btn.innerHTML = ICON_PAUSE + '<span>stop</span>';
+      btn.innerHTML = ICON_PAUSE + '<span>Stop</span>';
     } else if (state === 'loading') {
       btn.setAttribute('data-active', 'true');
       btn.innerHTML = ICON_PLAY + '<span>...</span>';
     } else if (state === 'missing') {
       btn.setAttribute('data-active', 'false');
-      btn.innerHTML = ICON_PLAY + '<span>no audio</span>';
+      btn.innerHTML = ICON_PLAY + '<span>No audio</span>';
       setTimeout(function () {
         if (btn.getAttribute('data-state') === 'missing') {
-          btn.innerHTML = ICON_PLAY + '<span>play</span>';
+          btn.innerHTML = ICON_PLAY + '<span>Play</span>';
           btn.setAttribute('data-state', 'idle');
         }
       }, 2200);
     } else {
       btn.setAttribute('data-active', 'false');
-      btn.innerHTML = ICON_PLAY + '<span>play</span>';
+      btn.innerHTML = ICON_PLAY + '<span>Play</span>';
     }
   }
   function clearAtlasCardProgress(card) {
@@ -5789,11 +7209,13 @@
       // The "all time" window makes the windowed count identical to the
       // all-time count - collapse to a single stat rather than print the
       // same number twice. Otherwise label the count with its span.
-      var allLabel = educatorScopeId() ? educatorScopeLabel(effectiveEducatorScope) : 'all time';
+      var allLabel = educatorScopeId() ? educatorScopeLabel(effectiveEducatorScope) : 'All time';
+      var atlasWindowLabel = windowLabel(atlasHours, DATA.recent);
+      atlasWindowLabel = atlasWindowLabel.charAt(0).toUpperCase() + atlasWindowLabel.slice(1);
       var statRows = isAllWindow
         ? '<div><span class="n">' + fmtNK(total) + '</span><span class="lbl-inline">' + escHtml(allLabel) + '</span></div>'
-        : '<div><span class="n">' + fmtNK(win) + '</span><span class="lbl-inline">' + windowLabel(atlasHours, DATA.recent) + '</span></div>'
-        + '<div><span class="n">' + fmtNK(total) + '</span><span class="lbl-inline">all time</span></div>';
+        : '<div><span class="n">' + fmtNK(win) + '</span><span class="lbl-inline">' + atlasWindowLabel + '</span></div>'
+        + '<div><span class="n">' + fmtNK(total) + '</span><span class="lbl-inline">All time</span></div>';
       // Heard but never drawn: issue the bird's real family stamp with the
       // egg nest occupying its artwork plate. Waiting on tablesReady keeps
       // a card from flashing the placeholder before active geometry lands.
@@ -5803,6 +7225,7 @@
         var imageSrc = needsArt ? './nest-eggs.webp' : sketchSrc;
         var birdWiki = wikiUrl(s.sci);
         var birdEbird = ebirdUrl(s.sci);
+        var birdAab = allAboutBirdsUrl(s.sci);
         return ''
           + '<article class="bird-card classic-atlas-card' + (needsArt ? ' needs-art' : '') + '"'
           + ' data-sci="' + escHtml(s.sci) + '" data-com="' + escHtml(s.com || '') + '" data-audio="' + escHtml(audioSrc) + '"'
@@ -5812,7 +7235,7 @@
           + ' data-edu-state-revision="' + (renderedStateRevision === null ? '' : renderedStateRevision) + '"'
           + ' data-acc="' + (accession[s.sci] || 0) + '"'
           + ' data-fresh="' + (isLifer ? '1' : '0') + '" data-win="' + win + '" data-total="' + total + '">'
-          + (isLifer ? '<span class="lifer-badge" title="new to the life list in this window">lifer</span>' : '')
+          + (isLifer ? '<span class="lifer-badge" title="New to the life list in this window">Lifer</span>' : '')
           + '<div class="stat">' + statRows + '</div>'
           + '<div class="img-wrap">'
           + '<img loading="lazy" decoding="async" src="' + escHtml(imageSrc) + '" alt="' + escHtml(common) + '">'
@@ -5822,10 +7245,11 @@
           + '<div class="spectro-wrap" aria-hidden="true"></div>'
           + '<div class="actions">'
           + '<button type="button" class="chip play" data-action="play" aria-label="play recording">'
-          + ICON_PLAY + '<span>play</span>'
+          + ICON_PLAY + '<span>Play</span>'
           + '</button>'
-          + '<a class="chip ext" href="' + escHtml(birdWiki) + '" target="_blank" rel="noopener" aria-label="Wikipedia">wiki</a>'
-          + (birdEbird ? '<a class="chip ext" href="' + escHtml(birdEbird) + '" target="_blank" rel="noopener" aria-label="eBird">ebird</a>' : '')
+          + '<a class="chip ext" href="' + escHtml(birdWiki) + '" target="_blank" rel="noopener" aria-label="Wikipedia">Wiki</a>'
+          + (birdEbird ? '<a class="chip ext" href="' + escHtml(birdEbird) + '" target="_blank" rel="noopener" aria-label="eBird">eBird</a>' : '')
+          + (birdAab ? '<a class="chip ext" href="' + escHtml(birdAab) + '" target="_blank" rel="noopener" aria-label="All About Birds">Cornell</a>' : '')
           + '</div>'
           + '</article>';
       }
@@ -6027,6 +7451,18 @@
       })
       .catch(function (e) { console.warn('recent fetch failed', e); });
   }
+  // What each view last drew from a full refresh. A silent poll whose data
+  // matches is skipped; anything else (first load, window or station change)
+  // always draws. Server timestamps are left out so they don't count as news.
+  var pollDrawn = {};
+  function pollUnchanged(view, animate, parts) {
+    var sig = JSON.stringify(parts, function (key, value) {
+      return key === 'as_of' || key === 'generated_at' ? undefined : value;
+    });
+    if (!animate && pollDrawn[view] === sig) return true;
+    pollDrawn[view] = sig;
+    return false;
+  }
   function refreshAll(animate) {
     if (educatorScopeBlocked) return Promise.resolve(false);
     var forHours = educatorScopeId() ? 1000000 : currentHours;
@@ -6043,7 +7479,7 @@
         && !educatorScopeId() && forHours === currentHours) {
         DATA.recent = data;
         if (typeof data.site_name === 'string') applySiteName(data.site_name);
-        renderCollageFromData(animate);
+        if (!pollUnchanged('collage', animate, [data.species])) renderCollageFromData(animate);
       }
       return data;
     });
@@ -6085,10 +7521,27 @@
         if (cal && cal.getAttribute('aria-hidden') === 'false') renderStatsCalendar();
       }
       recomputeDerived();
-      renderTimeIndependent(animate);
-      renderHourly();
-      updateStatsDateNav();
-      renderCollageFromData(animate);
+      // The 30-second poll redraws only what changed, and leaves the Atlas
+      // alone while a clip plays so playback is not cut off.
+      var statsSame = pollUnchanged('stats', animate, [DATA.stats, DATA.timeseries, DATA.firstseen, DATA.rhythm, DATA.hourly, DATA.lifelist]);
+      var atlasHeld = !animate && !!__audioActiveStop;
+      var atlasSame = atlasHeld || pollUnchanged('atlas', animate, [DATA.lifelist && DATA.lifelist.species, DATA.recent && DATA.recent.species]);
+      var collageSame = pollUnchanged('collage', animate, [DATA.recent && DATA.recent.species]);
+      if (!statsSame && !atlasSame) {
+        renderTimeIndependent(animate);
+      } else if (!statsSame) {
+        renderStatsLists();
+        drawHistograms(animate);
+        renderRhythm();
+        syncChartHeight();
+      } else if (!atlasSame) {
+        renderAtlas(animate);
+      }
+      if (!statsSame) {
+        renderHourly();
+        updateStatsDateNav();
+      }
+      if (!collageSame) renderCollageFromData(animate);
       if (transactional) {
         if (typeof clearEducatorScopeFailure === 'function') clearEducatorScopeFailure(request);
         setEducatorDataLoading(false);
@@ -6375,6 +7828,23 @@
   });
   realtimePollingReady = true;
   syncRealtimePolling();
+
+  // ---- Menu visibility ----
+  // Visitors never see the station menu. Opening the site once with #menu
+  // shows it on that device from then on; #menu=off hides it again.
+  var MENU_KEY = 'bird:menu:v1';
+  function syncMenuAccess() {
+    var asked = location.hash === '#menu' ? 'on' : (location.hash === '#menu=off' ? 'off' : '');
+    if (asked) {
+      writeLS(MENU_KEY, asked);
+      if (window.history && history.replaceState) {
+        history.replaceState(null, '', location.pathname + location.search);
+      }
+    }
+    document.body.classList.toggle('menu-on', asked ? asked === 'on' : readLS(MENU_KEY, 'off') === 'on');
+  }
+  syncMenuAccess();
+  window.addEventListener('hashchange', syncMenuAccess);
 
   // ---- Menu dropdown - the button morphs into its own card ----
   var shell = document.getElementById('menuShell');
@@ -7413,7 +8883,7 @@
       box.setAttribute('data-state', 'connecting');
       button.setAttribute('aria-busy', 'true');
       button.setAttribute('aria-label', 'Stop live audio');
-      button.innerHTML = stopIcon + '<span>stop</span>';
+      button.innerHTML = stopIcon + '<span>Stop</span>';
       setStatus('connecting...');
       if (!audio) audio = new Audio();
       // A protected grant arrives after this click. Start one persistent
@@ -7850,18 +9320,18 @@
     var on = atlasAlwaysAll();
     return ''
       + '<div class="menu-row">'
-      + '  <div><span class="label">Always show full atlas</span><span class="hint">show every unlocked stamp</span></div>'
+      + '  <div><span class="label">Always show full atlas</span><span class="hint">show every unlocked bird</span></div>'
       + '  <button type="button" class="switch" role="switch" aria-label="Always show full atlas"'
       + '    aria-checked="' + (on ? 'true' : 'false') + '" data-atlas-always-all></button>'
       + '</div>';
   }
-  function atlasClassicRow() {
-    var on = atlasUsesClassicCards();
+  function atlasStampsRow() {
+    var on = !atlasUsesClassicCards();
     return ''
       + '<div class="menu-row">'
-      + '  <div><span class="label">Classic Atlas cards</span></div>'
-      + '  <button type="button" class="switch" role="switch" aria-label="Classic Atlas cards"'
-      + '    aria-checked="' + (on ? 'true' : 'false') + '" data-atlas-classic></button>'
+      + '  <div><span class="label">Atlas stamps</span></div>'
+      + '  <button type="button" class="switch" role="switch" aria-label="Atlas stamps"'
+      + '    aria-checked="' + (on ? 'true' : 'false') + '" data-atlas-stamps></button>'
       + '</div>';
   }
   function lanAuthRow(security) {
@@ -8686,7 +10156,7 @@
   }
   function wireSettingsControls(scope) {
     scope = scope || document;
-    scope.querySelectorAll('.switch:not([data-labels-switch]):not([data-atlas-always-all]):not([data-atlas-classic]):not([data-lan-auth]):not([data-birdweather-toggle]):not([data-birdweather-audio]):not([data-archive-toggle])').forEach(function (sw) {
+    scope.querySelectorAll('.switch:not([data-labels-switch]):not([data-atlas-always-all]):not([data-atlas-stamps]):not([data-lan-auth]):not([data-birdweather-toggle]):not([data-birdweather-audio]):not([data-archive-toggle])').forEach(function (sw) {
       sw.addEventListener('click', function () {
         var on = sw.getAttribute('aria-checked') !== 'true';
         sw.setAttribute('aria-checked', on ? 'true' : 'false');
@@ -8821,7 +10291,8 @@
 
   // ---- Hash routing + atlas detail modal ----
   // When a collage tile or stats row is clicked it sets
-  // location.hash = '#sci=<name>'. On arrival we switch to the atlas
+  // location.hash = '#sci=<name>'. The collage opens the detail modal in
+  // place. From anywhere else, and for direct links, we switch to the atlas
   // view, highlight the matching card, AND open the detail modal with
   // expanded info (Wikipedia summary, taxonomy, all past recordings).
   function readHash() {
@@ -8835,7 +10306,8 @@
     grid.querySelectorAll('.bird-card[data-active="true"]').forEach(function (c) {
       c.removeAttribute('data-active');
     });
-    if (!sci) return;
+    // Off the Atlas, scrolling to a card would drag the whole page sideways.
+    if (!sci || currentView !== 2) return;
     var attempts = 0;
     (function find() {
       var card = [].slice.call(grid.querySelectorAll('.bird-card[data-sci]')).find(function (candidate) {
@@ -8848,6 +10320,9 @@
       card.setAttribute('data-active', 'true');
       card.setAttribute('data-pulse', 'true');
       setTimeout(function () { card.removeAttribute('data-pulse'); }, 520);
+      // Leave the page where it is when the card is already on screen.
+      var box = card.getBoundingClientRect();
+      if (box.bottom > 0 && box.top < window.innerHeight) return;
       card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     })();
   }
@@ -8878,9 +10353,142 @@
     try {
       var date = new Date(d + 'T' + (t || '00:00:00'));
       return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) +
-        ' - ' + (t ? t.slice(0, 5) : '');
+        (t ? ' - ' + whenClock(t) : '');
     } catch (e) { return d + ' ' + (t || ''); }
   }
+  // ---- When heard (popout) ----
+  // One row per day of the selected time window (at most 7; ALL shows the past
+  // week), each split into 5-minute slots: a bar means heard in that slot.
+  var WHEN_SLOT_MINUTES = 5;
+  function whenHeardDays() {
+    var hours = Math.min(currentHours > 0 ? currentHours : 168, 168);
+    var now = new Date();
+    var start = new Date(now.getTime() - hours * 3600 * 1000);
+    var days = [];
+    var day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var first = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    while (day >= first && days.length < 7) {
+      days.push(day.getFullYear() + '-' + pad(day.getMonth() + 1) + '-' + pad(day.getDate()));
+      day = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1);
+    }
+    return days;
+  }
+  // The species call returns the newest 500. A busy bird can have more than
+  // that in a week, so fetch further back only when the window needs it.
+  function whenHeardDetections(sci, dets, scopeId, request) {
+    var days = whenHeardDays();
+    var oldest = days[days.length - 1];
+    var last = dets[dets.length - 1];
+    if (dets.length < 500 || !last || last.d < oldest) return Promise.resolve(dets);
+    return scopedFetchJson('species', { sci: sci, limit: 1000, offset: dets.length }, request)
+      .then(function (more) { return dets.concat((more && more.detections) || []); })
+      .catch(function () { return dets; });
+  }
+  function whenClock(t) {
+    var h = +t.slice(0, 2);
+    return (h % 12 || 12) + ':' + t.slice(3, 5) + (h < 12 ? ' AM' : ' PM');
+  }
+  function whenDayName(d, style) {
+    var date = new Date(d + 'T12:00:00');
+    return date.toLocaleDateString('en-US', style);
+  }
+  function whenWhen(d, t) {
+    var days = whenHeardDays();
+    var today = new Date();
+    var yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    var y = yesterday.getFullYear() + '-' + pad(yesterday.getMonth() + 1) + '-' + pad(yesterday.getDate());
+    var name = d === days[0] && days[0] === whenToday() ? 'today'
+      : d === y ? 'yesterday'
+      : whenDayName(d, { weekday: 'short', month: 'short', day: 'numeric' });
+    return name + ' at ' + whenClock(t);
+  }
+  function whenToday() {
+    var n = new Date();
+    return n.getFullYear() + '-' + pad(n.getMonth() + 1) + '-' + pad(n.getDate());
+  }
+  // Night and twilight shading per day. The station sends dawn, sunrise,
+  // sunset and dusk (minutes after midnight) for its recent days. The local
+  // preview reads bird data from an older station, so on this machine only
+  // it works the times out itself for roughly Vevay.
+  var WHEN_PREVIEW_SPOT = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? [38.75, -85.07] : null;
+  function whenSunGuess(d, lat, lon) {
+    var rad = Math.PI / 180;
+    var date = new Date(d + 'T12:00:00');
+    var start = new Date(date.getFullYear(), 0, 0);
+    var n = Math.round((date - start) / 864e5);
+    var g = 2 * Math.PI / 365 * (n - 1);
+    var eqt = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g)
+      - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+    var decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g)
+      + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+    var tz = -date.getTimezoneOffset();
+    function at(zenith, sign) {
+      var c = (Math.cos(zenith * rad) - Math.sin(lat * rad) * Math.sin(decl)) / (Math.cos(lat * rad) * Math.cos(decl));
+      if (c > 1 || c < -1) return null;
+      var ha = Math.acos(c) / rad;
+      return Math.round(720 - 4 * (lon + sign * ha) - eqt + tz);
+    }
+    return [at(96, 1), at(90.833, 1), at(90.833, -1), at(96, -1)];
+  }
+  function whenShade(times) {
+    if (!times) return '';
+    var night = 'color-mix(in srgb, var(--card-ink) 8%, transparent)';
+    var dim = 'color-mix(in srgb, var(--card-ink) 4%, transparent)';
+    var pct = function (m, fallback) { return (m == null ? fallback : Math.max(0, Math.min(100, m / 14.4))).toFixed(2) + '%'; };
+    var dawn = pct(times[0], 0), rise = pct(times[1], 0), set = pct(times[2], 100), dusk = pct(times[3], 100);
+    return ' style="background:linear-gradient(90deg,' + night + ' 0 ' + dawn + ',' + dim + ' ' + dawn + ' ' + rise
+      + ',transparent ' + rise + ' ' + set + ',' + dim + ' ' + set + ' ' + dusk + ',' + night + ' ' + dusk + ')"';
+  }
+  function renderWhenHeard(dets, summary, sun) {
+    var line = document.getElementById('modalWhenLine');
+    var chart = document.getElementById('modalWhenChart');
+    var range = document.getElementById('modalWhenRange');
+    if (!line || !chart) return;
+    var days = whenHeardDays();
+    var hours = currentHours > 0 ? currentHours : 168;
+    range.textContent = hours >= 168 || days.length > 2 ? 'Past ' + days.length + ' days'
+      : 'Past ' + hours + (hours === 1 ? ' hour' : ' hours');
+    var slots = 1440 / WHEN_SLOT_MINUTES;
+    var byDay = {};
+    days.forEach(function (d) { byDay[d] = { n: 0, on: {} }; });
+    var inWindow = [];
+    dets.forEach(function (x) {
+      var row = byDay[x.d];
+      if (!row || !x.t) return;
+      row.n += 1;
+      row.on[Math.floor((+x.t.slice(0, 2) * 60 + +x.t.slice(3, 5)) / WHEN_SLOT_MINUTES)] = true;
+      inWindow.push(x);
+    });
+    var heardDays = days.filter(function (d) { return byDay[d].n; }).length;
+    var sep = ' &nbsp;&middot;&nbsp; ';
+    var lastHeard = function (d, t) { return 'Last heard <b>' + escHtml(whenWhen(d, t)) + '</b>'; };
+    if (!inWindow.length) {
+      line.innerHTML = 'Not heard in the ' + escHtml(range.textContent.toLowerCase())
+        + (summary && summary.last_seen ? sep + lastHeard(summary.last_seen.slice(0, 10), summary.last_seen.slice(11, 16)) : '');
+    } else {
+      line.innerHTML = (days.length > 1 ? 'Heard on ' + heardDays + ' of the past ' + days.length + ' days' + sep : '')
+        + lastHeard(inWindow[0].d, inWindow[0].t);
+    }
+    var html = days.map(function (d) {
+      var row = byDay[d];
+      var bars = '';
+      // Neighbouring slots merge into one bar so a long visit reads as a block.
+      for (var i = 0; i < slots; i++) {
+        if (!row.on[i]) continue;
+        var j = i;
+        while (row.on[j + 1]) j++;
+        bars += '<i style="left:' + (i / slots * 100).toFixed(3) + '%;width:' + ((j - i + 1) / slots * 100).toFixed(3) + '%"></i>';
+        i = j;
+      }
+      return '<span class="when-day' + (row.n ? ' is-heard' : '') + '">' + escHtml(whenDayName(d, { weekday: 'short' }))
+        + ' <small>' + (+d.slice(8, 10)) + '</small></span><div class="when-row"'
+        + whenShade((sun && sun[d]) || (WHEN_PREVIEW_SPOT ? whenSunGuess(d, WHEN_PREVIEW_SPOT[0], WHEN_PREVIEW_SPOT[1]) : null))
+        + '>' + bars + '</div>'
+        + '<span class="when-n">' + (row.n ? row.n.toLocaleString() : '&ndash;') + '</span>';
+    }).join('');
+    chart.innerHTML = '<div class="when-grid">' + html + '</div><div class="when-axis"><i>12 AM</i><i>6 AM</i><i>Noon</i><i>6 PM</i><i>12 AM</i></div>';
+  }
+
   function rarityLabel(total, firstSeenIso) {
     if (!total) return '-';
     var days = 1;
@@ -8889,10 +10497,10 @@
       if (!isNaN(t)) days = Math.max(1, Math.ceil((Date.now() - t) / 86400000));
     }
     var perDay = total / days;
-    if (perDay >= 5) return 'common';
-    if (perDay >= 1) return 'regular';
-    if (perDay >= 0.2) return 'occasional';
-    return 'rare';
+    if (perDay >= 5) return 'Common';
+    if (perDay >= 1) return 'Regular';
+    if (perDay >= 0.2) return 'Occasional';
+    return 'Rare';
   }
   function clamp01(value) {
     return Math.max(0, Math.min(1, +value || 0));
@@ -9085,7 +10693,7 @@
   var genPollT = null;
   var activeGenerate = null;
   function genBtnState(btn, label, disabled) {
-    btn.textContent = label;
+    btn.textContent = label.charAt(0).toUpperCase() + label.slice(1);
     btn.disabled = !!disabled;
   }
   function lockVisibleGenerateForAuth() {
@@ -9109,7 +10717,7 @@
       return;
     }
     activeGenerate = null;
-    if (/^unlock in menu/.test(btn.textContent || '')) {
+    if (/^unlock in menu/i.test(btn.textContent || '')) {
       genBtnState(btn, 'generate image', false);
     }
   }
@@ -9187,7 +10795,7 @@
             return;
           }
           finishActiveGenerate(job);
-          genBtnState(btn, why === 'no gemini key' ? 'add a gemini key in settings' : why, false);
+          genBtnState(btn, why === 'no gemini key' ? 'add a Gemini key in settings' : why, false);
           return;
         }
         watchGenerate(btn, sci, stillThere, onDone, job);
@@ -9272,19 +10880,18 @@
   var POSTCARD_POSE_CACHE = Object.create(null);
   var postcardPanelAnimations = [];
   var postcardPanelMotionId = 0;
-  var postcardPanelTarget = 'about';
+  var postcardPanelTarget = 'when';
   var postcardPanelGroupName = '';
 
   function postcardPanels() {
     var postcard = document.getElementById('postcard-modal');
     if (!postcard) return [];
-    var about = postcard.querySelector('.postcard-about');
-    var recordings = postcard.querySelector('.postcard-recordings');
-    return about && recordings ? [about, recordings] : [];
+    return [].slice.call(postcard.querySelectorAll('.postcard-when, .postcard-about, .postcard-recordings'));
   }
 
   function postcardPanelName(panel) {
-    return panel && panel.classList.contains('postcard-recordings') ? 'recordings' : 'about';
+    if (panel && panel.classList.contains('postcard-recordings')) return 'recordings';
+    return panel && panel.classList.contains('postcard-when') ? 'when' : 'about';
   }
 
   // Named <details> groups enforce exclusivity in the browser itself. The
@@ -9340,21 +10947,20 @@
   function settlePostcardPanels(targetName) {
     postcardPanelMotionId += 1;
     cancelPostcardPanelMotion();
-    applyPostcardPanelState(targetName || 'about');
+    applyPostcardPanelState(targetName || 'when');
   }
 
   function resetPostcardPanels() {
-    settlePostcardPanels('about');
+    settlePostcardPanels('when');
   }
 
   function openPostcardPanel(target) {
     var panels = postcardPanels();
-    if (panels.length !== 2 || panels.indexOf(target) === -1) return;
+    if (panels.length < 2 || panels.indexOf(target) === -1) return;
 
     var targetName = postcardPanelName(target);
-    var other = panels[0] === target ? panels[1] : panels[0];
     if (!postcardPanelAnimations.length && postcardPanelTarget === targetName &&
-        target.open && !other.open) return;
+        panels.every(function (panel) { return panel.open === (panel === target); })) return;
 
     // Read the currently painted heights before cancelling an in-flight
     // transition. A reversal therefore starts exactly where the prior motion
@@ -9653,12 +11259,21 @@
     document.getElementById('modalRecordings').innerHTML = '<li class="rec-empty">Loading recordings...</li>';
     document.getElementById('modalRecCount').textContent = '';
     document.getElementById('modalCorrectionStatus').textContent = '';
+    document.getElementById('modalWhenLine').textContent = 'Loading...';
+    document.getElementById('modalWhenChart').innerHTML = '';
+    document.getElementById('modalWhenRange').textContent = '';
     document.getElementById('modalWiki').href = wikiUrl(sci);
+    renderTraits(sci);
     var ebirdLink = document.getElementById('modalEbird');
     var ebirdHref = ebirdUrl(sci);
     ebirdLink.hidden = !ebirdHref;
     if (ebirdHref) ebirdLink.href = ebirdHref;
     else ebirdLink.removeAttribute('href');
+    var allAboutBirdsLink = document.getElementById('modalAllAboutBirds');
+    var allAboutBirdsHref = allAboutBirdsUrl(sci);
+    allAboutBirdsLink.hidden = !allAboutBirdsHref;
+    if (allAboutBirdsHref) allAboutBirdsLink.href = allAboutBirdsHref;
+    else allAboutBirdsLink.removeAttribute('href');
 
     resetPostcardPanels();
 
@@ -9689,13 +11304,15 @@
       if (contentRequest !== POSTCARD_CONTENT_REQUEST) return;
       var s = j.summary || {};
       document.getElementById('modalCommon').textContent = s.com || sci;
-      document.getElementById('modalAllTime').textContent = (+s.total || 0).toLocaleString();
+      document.getElementById('modalAllTime').textContent = (+s.total || 0).toLocaleString() + (+s.total === 1 ? ' time' : ' times');
       document.getElementById('modalFirstSeen').textContent = s.first_seen ? fmtRecTime(s.first_seen.split(' ')[0], s.first_seen.split(' ')[1]) : '-';
       var rar = rarityLabel(+s.total || 0, s.first_seen);
       var rarEl = document.getElementById('modalRarity');
       rarEl.textContent = rar;
-      if (rar === 'rare') rarEl.classList.add('rare');
-      var dets = j.detections || [];
+      if (rar === 'Rare') rarEl.classList.add('rare');
+      var allDets = j.detections || [];
+      // Old clips are trimmed nightly; their detections stay for When heard.
+      var dets = allDets.filter(function (d) { return d.has_clip !== false; });
       document.getElementById('modalRecCount').textContent = dets.length + (dets.length === 1 ? ' recording' : ' recordings');
       document.getElementById('modalRecordings').innerHTML = dets.length
         ? dets.map(function (d) {
@@ -9708,7 +11325,7 @@
             + '<span class="date-time"><b>' + fmtDateLine(d.d, d.t) + '</b></span>'
             + '</button>'
             + '<div class="rec-spectro" aria-hidden="true">'
-            + '<div class="rec-spectro-loading">loading spectrogram...</div>'
+            + '<div class="rec-spectro-loading">Loading spectrogram...</div>'
             + '<div class="rec-spectro-played"></div>'
             + '<div class="rec-loop-region" aria-hidden="true"></div>'
             + '<div class="rec-spectro-cursor"></div>'
@@ -9728,16 +11345,20 @@
         }).join('')
         : '<li class="rec-empty">No recordings yet.</li>';
       document.getElementById('modalRecordings').scrollTop = 0;
+      return whenHeardDetections(sci, allDets, speciesScope, speciesRequest).then(function (all) {
+        if (contentRequest === POSTCARD_CONTENT_REQUEST) renderWhenHeard(all, s, j.sun);
+      });
     }).catch(function () {
       if (contentRequest !== POSTCARD_CONTENT_REQUEST) return;
       document.getElementById('modalRecordings').innerHTML = '<li class="rec-empty">Failed to load recordings.</li>';
+      document.getElementById('modalWhenLine').textContent = 'Could not load the times.';
     });
 
-    // Wikipedia lead (description + genus / family). `format=6` deliberately
-    // changes the cache key after the compact-card sentence-budget pass.
+    // About text: the saved short version when there is one, else the live
+    // Wikipedia lead. `format=7` changes the cache key for the saved texts.
     var loadWiki = WIKI_CACHE[sci]
       ? Promise.resolve(WIKI_CACHE[sci])
-      : fetchJson('./avian/api/wiki.php?format=6&sci=' + encodeURIComponent(sci)).then(function (j) {
+      : fetchJson('./avian/api/wiki.php?format=7&sci=' + encodeURIComponent(sci)).then(function (j) {
         WIKI_CACHE[sci] = j; return j;
       });
     loadWiki.then(function (j) {
@@ -10105,11 +11726,9 @@
   function displayOverlayOpen() {
     var menu = document.getElementById('menu-dd');
     var postcard = document.getElementById('postcard-modal');
-    var about = document.getElementById('about-modal');
     return document.body.classList.contains('admin-on')
       || (menu && menu.getAttribute('aria-hidden') === 'false')
-      || (postcard && postcard.getAttribute('aria-hidden') === 'false')
-      || (about && about.getAttribute('aria-hidden') === 'false');
+      || (postcard && postcard.getAttribute('aria-hidden') === 'false');
   }
   function syncDisplayControlVisibility(force) {
     var overlay = displayModeOn && displayOverlayOpen();
@@ -10244,7 +11863,7 @@
     ? new MutationObserver(syncDisplayOverlayVisibility) : null;
   if (displayObserver) {
     [adminEl, document.getElementById('menu-dd'),
-      document.getElementById('postcard-modal'), document.getElementById('about-modal')]
+      document.getElementById('postcard-modal')]
       .filter(Boolean).forEach(function (element) {
         displayObserver.observe(element, { attributes: true, attributeFilter: ['class', 'aria-hidden'] });
       });
@@ -12942,7 +14561,7 @@
           + (window.AVIAN_BUNDLES ? window.AVIAN_BUNDLES.rowMarkup() : '')
           + labelsRow()
           + atlasAlwaysAllRow()
-          + atlasClassicRow()
+          + atlasStampsRow()
           + settingsText('SITE_NAME', 'Station name', v.SITE_NAME || 'BirdNET-Pi', 60)
           + '</section><section>'
           + settingsSlider('CONFIDENCE', 'Confidence threshold', 'min score to log a detection', v.CONFIDENCE, 0.1, 0.95, 0.05, 2, 0.7)
@@ -13040,9 +14659,9 @@
         if (atlasAllSwitch) atlasAllSwitch.addEventListener('click', function () {
           applyAtlasAlwaysAll(atlasAllSwitch.getAttribute('aria-checked') !== 'true');
         });
-        var atlasClassicSwitch = adminBody.querySelector('[data-atlas-classic]');
-        if (atlasClassicSwitch) atlasClassicSwitch.addEventListener('click', function () {
-          applyAtlasStyle(atlasClassicSwitch.getAttribute('aria-checked') !== 'true');
+        var atlasStampsSwitch = adminBody.querySelector('[data-atlas-stamps]');
+        if (atlasStampsSwitch) atlasStampsSwitch.addEventListener('click', function () {
+          applyAtlasStyle(atlasStampsSwitch.getAttribute('aria-checked') === 'true');
         });
       })
       .catch(function (err) {
@@ -13581,9 +15200,12 @@
     loadMaintenance();
   }
 
-  // Initial load: if URL has a sci hash, jump to atlas, highlight, and
-  // open the modal.
-  if (readHash() && !educatorScopeBlocked) { go(2); highlightAtlas(readHash()); openDetailModal(readHash()); }
+  // Initial load: if URL has a sci hash, open the modal. A refresh on the
+  // collage stays on the collage, as in syncRouter.
+  if (readHash() && !educatorScopeBlocked) {
+    if (currentView !== 0) { go(2); highlightAtlas(readHash()); }
+    openDetailModal(readHash());
+  }
   // Admin overlay routing accepts only exact native admin section names.
   // screen with that sub-tab. Clearing the hash closes it.
   function readAdminHash() {
@@ -13592,41 +15214,20 @@
     if (m[1] === 'educators' && !educatorsAvailable) return null;
     return m[1];
   }
-  // #about - brief explainer popup; reached via /about (302 -> /#about)
-  // or the masthead eyebrow. aria-hidden drives the CSS fade/slide.
-  function openAbout() { document.getElementById('about-modal').setAttribute('aria-hidden', 'false'); }
-  function closeAbout() { document.getElementById('about-modal').setAttribute('aria-hidden', 'true'); }
   function syncRouter() {
     window.__lastHashchange = Date.now();
     var sci = readHash();
     var adm = readAdminHash();
-    if (location.hash === '#about') openAbout(); else closeAbout();
     if (adm) { openAdmin(adm); return; }
     closeAdmin();
-    if (sci && !educatorScopeBlocked) { go(2); highlightAtlas(sci); openDetailModal(sci); }
-    else { highlightAtlas(null); closeDetailModal(); }
+    if (sci && !educatorScopeBlocked) {
+      // A bird clicked in the collage opens over the collage.
+      if (currentView !== 0) { go(2); highlightAtlas(sci); }
+      openDetailModal(sci);
+    } else { highlightAtlas(null); closeDetailModal(); }
   }
   if (readAdminHash()) openAdmin(readAdminHash());
-  if (location.hash === '#about') openAbout();
   window.addEventListener('hashchange', syncRouter);
-
-  // About popup: backdrop / close / explore button all carry data-close,
-  // which clears the hash and routes through syncRouter -> closeAbout.
-  // The masthead eyebrow opens it; Escape dismisses it.
-  document.getElementById('about-modal').addEventListener('click', function (ev) {
-    if (ev.target.dataset && ev.target.dataset.close === '1') {
-      if (location.hash) { location.hash = ''; } else { closeAbout(); }
-    }
-  });
-  document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape' &&
-      document.getElementById('about-modal').getAttribute('aria-hidden') === 'false') {
-      if (location.hash) { location.hash = ''; } else { closeAbout(); }
-    }
-  });
-  document.getElementById('aboutLink').addEventListener('click', function () {
-    location.hash = '#about';
-  });
 
   // Shared decode context for spectrogram generation. Lives once for
   // the page; lazily created on first expand to avoid bootstrapping
@@ -14776,7 +16377,7 @@
     resetPostcardDrawer();
     releasePostcardFlight();
     releaseClassicPostcardMotion();
-    settlePostcardPanels('about');
+    settlePostcardPanels('when');
     if (!postcardModal) postcardModal = document.getElementById('postcard-modal');
     if (!postcardSlot && postcardModal) postcardSlot = postcardModal.querySelector('.postcard-stamp-slot');
     if (postcardModal) {
@@ -14812,7 +16413,7 @@
       image.alt = '';
       image.classList.remove('is-loading');
     }
-    ['modalWiki', 'modalEbird'].forEach(function (id) {
+    ['modalWiki', 'modalEbird', 'modalAllAboutBirds'].forEach(function (id) {
       var link = document.getElementById(id);
       if (link) link.removeAttribute('href');
     });
@@ -14866,6 +16467,12 @@
     releaseClassicPostcardMotion();
     var sourceRect = card.getBoundingClientRect();
     activePostcardSci = card.dataset.sci || '';
+    // Keep the bird in the address so a refresh reopens it, as the collage
+    // does. pushState does not fire hashchange, so it cannot open twice.
+    // Private student cards stay out of the address.
+    if (activePostcardSci && !card.dataset.edu && !options.preserveHash) {
+      history.pushState(null, '', '#sci=' + encodeURIComponent(activePostcardSci));
+    }
     setPostcardAtlasSource('classic');
     populatePostcard(
       activePostcardSci,

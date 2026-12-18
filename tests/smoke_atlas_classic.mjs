@@ -72,29 +72,29 @@ vm.runInContext(`
   this.preference = { atlasStyle, atlasUsesClassicCards, applyAtlasStyle };
 `, preferenceContext);
 
-assert.equal(preferenceContext.preference.atlasStyle(), 'stamps', 'fresh browsers default to stamps');
+assert.equal(preferenceContext.preference.atlasStyle(), 'classic', 'fresh browsers default to classic cards');
 preferenceStore.set('bird:atlasStyle:v1', 'unexpected');
 vm.runInContext('sessionAtlasStyle = null', preferenceContext);
-assert.equal(preferenceContext.preference.atlasStyle(), 'stamps', 'unknown stored values migrate safely to stamps');
-preferenceStore.set('bird:atlasStyle:v1', 'classic');
+assert.equal(preferenceContext.preference.atlasStyle(), 'classic', 'unknown stored values fall back safely to classic cards');
+preferenceStore.set('bird:atlasStyle:v1', 'stamps');
 vm.runInContext('sessionAtlasStyle = null', preferenceContext);
-assert.equal(preferenceContext.preference.atlasUsesClassicCards(), true, 'saved Classic mode restores');
+assert.equal(preferenceContext.preference.atlasUsesClassicCards(), false, 'saved stamps mode restores');
 preferenceContext.preference.applyAtlasStyle(false);
-assert.deepEqual(preferenceWrites.at(-1), ['bird:atlasStyle:v1', 'stamps'], 'turning Classic off persists stamps');
+assert.deepEqual(preferenceWrites.at(-1), ['bird:atlasStyle:v1', 'stamps'], 'turning stamps on persists stamps');
 preferenceContext.preference.applyAtlasStyle(true);
-assert.deepEqual(preferenceWrites.at(-1), ['bird:atlasStyle:v1', 'classic'], 'turning Classic on persists classic');
+assert.deepEqual(preferenceWrites.at(-1), ['bird:atlasStyle:v1', 'classic'], 'turning stamps off persists classic');
 assert.equal(preferenceSyncs, 2, 'each preference change performs one immediate local sync');
 
-const rowContext = { atlasUsesClassicCards() { return true; } };
+const rowContext = { atlasUsesClassicCards() { return false; } };
 vm.createContext(rowContext);
-vm.runInContext(`${functionSource('atlasClassicRow')}; this.markup = atlasClassicRow();`, rowContext);
-assert.match(rowContext.markup, />Classic Atlas cards</, 'Settings uses the requested concise label');
-assert.match(rowContext.markup, /data-atlas-classic/, 'Settings exposes a dedicated local switch');
-assert.match(rowContext.markup, /aria-checked="true"/, 'the switch reflects the saved preference');
+vm.runInContext(`${functionSource('atlasStampsRow')}; this.markup = atlasStampsRow();`, rowContext);
+assert.match(rowContext.markup, />Atlas stamps</, 'Settings uses the requested concise label');
+assert.match(rowContext.markup, /data-atlas-stamps/, 'Settings exposes a dedicated local switch');
+assert.match(rowContext.markup, /aria-checked="true"/, 'the switch is on when stamps are selected');
 assert.doesNotMatch(rowContext.markup, /hint/, 'the preference adds no helper-copy clutter');
-assert.match(apt, /atlasAlwaysAllRow\(\)\s*\+ atlasClassicRow\(\)\s*\+ settingsText\('SITE_NAME', 'Station name'/,
-  'Classic Atlas cards stays in the first preference group immediately above Station name');
-assert.match(apt, /\.switch:not\(\[data-labels-switch\]\):not\(\[data-atlas-always-all\]\):not\(\[data-atlas-classic\]\)/,
+assert.match(apt, /atlasAlwaysAllRow\(\)\s*\+ atlasStampsRow\(\)\s*\+ settingsText\('SITE_NAME', 'Station name'/,
+  'Atlas stamps stays in the first preference group immediately above Station name');
+assert.match(apt, /\.switch:not\(\[data-labels-switch\]\):not\(\[data-atlas-always-all\]\):not\(\[data-atlas-stamps\]\)/,
   'the local preference is excluded from Pi config autosave');
 
 // Packed stamp state is cleared before the historical CSS grid takes over.
@@ -228,6 +228,7 @@ const renderContext = {
   justGenerated: {},
   wikiUrl(sci) { return `https://example.test/wiki/${encodeURIComponent(sci)}`; },
   ebirdUrl() { return 'https://example.test/ebird'; },
+  allAboutBirdsUrl() { return 'https://example.test/aab'; },
   escHtml(value) { return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); },
   ICON_PLAY: '<svg class="play-icon"></svg>',
   commitClassicAtlasMarkup(grid, markup, sortMode, familyMode) {

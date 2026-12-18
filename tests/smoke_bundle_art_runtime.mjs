@@ -139,6 +139,13 @@ const context = vm.createContext({
   ART_REVISIONS: {},
   SKETCH_VERSION: 'r12',
   IMG_VERSION: 'r12',
+  ART: null,
+  ART_OFFERED: {},
+  ART_CACHE: {},
+  EVERYDAY: { dims: {}, masks: {} },
+  ART_TIMEOUT_MS: 10000,
+  artStyle: () => 'woodblock',
+  syncArtPick() {},
   DIMS: {},
   MASKS: {},
   tablesReady: false,
@@ -356,5 +363,64 @@ await assert.rejects(context.boundedResponseText({
   }; } }
 }, 4), /too large/, 'an unannounced oversized stream is stopped before parsing');
 assert.equal(streamCancelled, true);
+
+// Christmas art: announced by the station, laid over the everyday Woodblock.
+const holidayRevision = 'holiday-0123456789abcdef';
+const holidayHeader = { 'X-Avian-Art': holidayRevision };
+const twoBirds = payload(included);
+twoBirds.active.species_count = 2;
+twoBirds.active.pose_count = 2;
+twoBirds.dims['cyanocitta-cristata'] = [20, 20];
+twoBirds.masks['cyanocitta-cristata'] = { w: 1, h: 1, bits: 'gA==' };
+const holidayTables = {
+  ok: true, art: holidayRevision,
+  dims: { 'corvus-corax': [10, 12], 'turdus-merula': [5, 5] },
+  masks: { 'corvus-corax': { w: 1, h: 2, bits: 'wA==' }, 'turdus-merula': { w: 1, h: 1, bits: 'gA==' } }
+};
+queued.push(response(200, twoBirds, holidayHeader), response(200, holidayTables));
+assert.equal(await context.loadTables(), true);
+assert.equal(fetchCalls.at(-1).url, './avian/api/bundle-assets.php?art=' + holidayRevision);
+assert.deepEqual([...context.DIMS['corvus-corax']], [10, 12], 'a covered bird takes its holiday size');
+assert.equal(context.MASKS['corvus-corax'].h, 2, 'and its holiday outline');
+assert.deepEqual([...context.DIMS['cyanocitta-cristata']], [20, 20], 'an uncovered bird keeps its own');
+assert.equal(context.DIMS['turdus-merula'], undefined, 'holiday art never adds a bird');
+assert.match(context.defaultCutoutSrc('Corvus corax', 1), /&art=holiday-0123456789abcdef/);
+assert.doesNotMatch(context.defaultCutoutSrc('Corvus corax', 2), /holiday/, 'an uncovered pose keeps its own art');
+assert.doesNotMatch(context.defaultCutoutSrc('Cyanocitta cristata', 1), /holiday/);
+for (const failure of [response(404, { ok: false }), response(200, { ...holidayTables, art: 'holiday-' + 'f'.repeat(16) }),
+  response(200, { ...holidayTables, dims: { 'corvus-corax': [10, 12] } })]) {
+  context.ART_CACHE = {};
+  queued.push(response(200, twoBirds, holidayHeader), failure);
+  assert.equal(await context.loadTables(), true, 'unusable holiday art never blocks the site');
+  assert.deepEqual([...context.DIMS['corvus-corax']], [10, 10]);
+  assert.doesNotMatch(context.defaultCutoutSrc('Corvus corax', 1), /holiday/);
+}
+queued.push(response(200, twoBirds, holidayHeader), response(200, holidayTables), response(200, twoBirds));
+await context.loadTables();
+await context.loadTables();
+assert.doesNotMatch(context.defaultCutoutSrc('Corvus corax', 1), /holiday/, 'out of season the everyday art returns');
+queued.push(response(200, payload(externalA), holidayHeader));
+assert.equal(await context.loadTables(), true, 'other art packs never request holiday art');
+assert.equal(queued.length, 0);
+
+// The style switch: Harper wins over Christmas art, Woodblock brings it back.
+const harperTag = 'harper-fedcba9876543210';
+let style = 'harper';
+context.artStyle = () => style;
+context.ART_CACHE = {};
+queued.push(response(200, twoBirds, { 'X-Avian-Art': harperTag + ', ' + holidayRevision }),
+  response(200, { ...holidayTables, art: harperTag, dims: { 'corvus-corax': [7, 7] }, masks: { 'corvus-corax': masks['corvus-corax'] } }));
+assert.equal(await context.loadTables(), true);
+assert.match(context.defaultCutoutSrc('Corvus corax', 1), /&art=harper-fedcba9876543210/);
+assert.doesNotMatch(context.defaultCutoutSrc('Cyanocitta cristata', 1), /&art=/, 'no Harper picture: plain Woodblock');
+style = 'woodblock';
+queued.push(response(200, holidayTables));
+await context.refreshArtStyle();
+assert.match(context.defaultCutoutSrc('Corvus corax', 1), /&art=holiday-/);
+assert.deepEqual([...context.DIMS['corvus-corax']], [10, 12]);
+style = 'harper';
+await context.refreshArtStyle();
+assert.deepEqual([...context.DIMS['corvus-corax']], [7, 7], 'switching back reuses the loaded tables');
+assert.equal(queued.length, 0);
 
 console.log('Bundle artwork runtime smoke passed.');

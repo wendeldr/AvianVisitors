@@ -80,6 +80,48 @@ function publicConfigFlag(string $path, string $key): bool {
     return in_array($value, ['1', 'true', 'yes', 'on'], true);
 }
 
+// Station latitude/longitude, read only to work out sunrise and sunset.
+// The coordinates themselves are never sent to visitors.
+function stationCoords(string $path): ?array {
+    if (!is_readable($path) || is_dir($path)) return null;
+    $lines = @file($path, FILE_IGNORE_NEW_LINES);
+    if (!is_array($lines)) return null;
+    $found = [];
+    foreach ($lines as $line) {
+        if (preg_match('/^\s*(?:export\s+)?(LATITUDE|LONGITUDE)\s*=\s*["\']?(-?\d+(?:\.\d+)?)["\']?\s*(?:#.*)?$/', $line, $m) === 1) {
+            $found[$m[1]] = (float)$m[2];
+        }
+    }
+    if (!isset($found['LATITUDE'], $found['LONGITUDE'])) return null;
+    if (abs($found['LATITUDE']) > 90 || abs($found['LONGITUDE']) > 180) return null;
+    if ($found['LATITUDE'] == 0.0 && $found['LONGITUDE'] == 0.0) return null;
+    return [$found['LATITUDE'], $found['LONGITUDE']];
+}
+
+// Dawn (civil twilight), sunrise, sunset and dusk as minutes after local
+// midnight for the past eight station days, in the same clock as the
+// detection rows. A missing value (polar day/night) is null.
+function stationSunTimes(SQLite3 $db, string $confPath): ?array {
+    $coords = stationCoords($confPath);
+    if ($coords === null) return null;
+    $today = one($db, "SELECT DATE('now','localtime') AS d")['d'] ?? date('Y-m-d');
+    $out = [];
+    for ($i = 0; $i < 8; $i++) {
+        $day = date('Y-m-d', strtotime($today . ' 12:00:00 UTC') - $i * 86400);
+        $noon = (int)(one($db, "SELECT strftime('%s', :d || ' 12:00:00', 'utc') AS s", [':d' => $day])['s'] ?? 0);
+        if ($noon <= 0) continue;
+        $offset = strtotime($day . ' 12:00:00 UTC') - $noon;
+        $sun = date_sun_info($noon, $coords[0], $coords[1]);
+        $times = [];
+        foreach (['civil_twilight_begin', 'sunrise', 'sunset', 'civil_twilight_end'] as $key) {
+            $ts = $sun[$key] ?? null;
+            $times[] = is_int($ts) ? (int)floor(((($ts + $offset) % 86400) + 86400) % 86400 / 60) : null;
+        }
+        $out[$day] = $times;
+    }
+    return $out;
+}
+
 function recentWindow(
     SQLite3 $db,
     int $hours,
@@ -422,6 +464,29 @@ switch ($action) {
             unset($detection['binding']);
         }
         unset($detection);
+        // The nightly per-bird trim (MAX_FILES_SPECIES) deletes old clips but
+        // keeps their detections, which the When heard chart still needs.
+        // Mark each detection whose clip is gone so the Recordings list can
+        // skip rows that would not play.
+        if ($educatorScope === null && $detections) {
+            $byDate = dirname(__DIR__, 3) . '/BirdSongs/Extracted/By_Date';
+            $clips = [];
+            foreach ($detections as &$detection) {
+                $day = (string)$detection['d'];
+                if (!isset($clips[$day])) {
+                    $clips[$day] = [];
+                    $dayDir = $byDate . '/' . $day;
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) && is_dir($dayDir)) {
+                        foreach (scandir($dayDir) ?: [] as $sub) {
+                            if ($sub === '' || $sub[0] === '.' || !is_dir("$dayDir/$sub")) continue;
+                            foreach (scandir("$dayDir/$sub") ?: [] as $name) $clips[$day][$name] = true;
+                        }
+                    }
+                }
+                $detection['has_clip'] = isset($clips[$day][(string)$detection['file']]);
+            }
+            unset($detection);
+        }
         $summary = one($db,
           "SELECT Com_Name AS com, COUNT(*) AS total, MIN(Date||' '||Time) AS first_seen, "
         . "       MAX(Date||' '||Time) AS last_seen, MAX(Confidence) AS best_conf "
@@ -433,6 +498,7 @@ switch ($action) {
             'summary' => $summary,
             'detections' => $detections,
             'page' => ['limit' => $limit, 'offset' => $offset, 'returned' => count($detections)],
+            'sun' => $educatorScope === null && $offset === 0 ? stationSunTimes($db, $CONF_PATH) : null,
         ]);
         break;
     }
