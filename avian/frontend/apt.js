@@ -114,6 +114,7 @@
     if (i === 0 && educatorScopeRouteActive()) {
       return 'Avian Visitors';
     }
+    if (i === 2 && typeof speciesKind !== 'undefined' && speciesKind === 'other') return 'Sound Atlas';
     return VIEW_TITLES[i];
   }
   var titleSwapTimer = 0;
@@ -6067,7 +6068,7 @@
     'Tyto alba': 'American_barn_owl'
   };
   function wikiUrl(sci) {
-    if (SOUND_LABELS[sci]) return '';
+    if (SOUND_LABELS[sci] && sci !== 'Dog') return '';
     // A few scientific names lead Wikipedia to the Old World bird; send these
     // to the North American one instead (same articles the About text uses).
     var page = WIKI_PAGE_FIX[sci] || sci.replace(/ /g, '_');
@@ -7261,7 +7262,7 @@
           + '<img loading="lazy" decoding="async" src="' + escHtml(imageSrc) + '" alt="' + escHtml(common) + '">'
           + '</div>'
           + '<h3>' + escHtml(common) + '</h3>'
-          + '<div class="sci">' + escHtml(s.sci) + '</div>'
+          + (SOUND_LABELS[s.sci] ? '' : '<div class="sci">' + escHtml(s.sci) + '</div>')
           + '<div class="spectro-wrap" aria-hidden="true"></div>'
           + '<div class="actions">'
           + '<button type="button" class="chip play" data-action="play" aria-label="play recording">'
@@ -7588,6 +7589,7 @@
       button.setAttribute('aria-current', button.dataset.kind === speciesKind ? 'true' : 'false');
     });
     syncPill(kindPick);
+    setTitleForView(currentView, { immediate: true });
   }
   function setSpeciesKind(kind) {
     kind = kind === 'other' ? 'other' : 'bird';

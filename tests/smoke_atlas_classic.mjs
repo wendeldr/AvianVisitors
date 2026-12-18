@@ -229,6 +229,7 @@ const renderContext = {
   wikiUrl(sci) { return `https://example.test/wiki/${encodeURIComponent(sci)}`; },
   ebirdUrl() { return 'https://example.test/ebird'; },
   allAboutBirdsUrl() { return 'https://example.test/aab'; },
+  SOUND_LABELS: {},
   escHtml(value) { return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); },
   ICON_PLAY: '<svg class="play-icon"></svg>',
   commitClassicAtlasMarkup(grid, markup, sortMode, familyMode) {
