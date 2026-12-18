@@ -74,7 +74,7 @@ set -euo pipefail
 touch /tmp/avian-pre-v1-bootstrap/caddy.called
 EOF
 for frontend_file in \
-  index.html styles.css bundles.css bundle-ui.js apt.js masks.json dims.json nest.webp nest-eggs.webp \
+  index.html styles.css bundles.css bundle-ui.js collage-layout.js apt.js masks.json dims.json nest.webp nest-eggs.webp \
   stamps.css stamps.js stamp-batch-root.css stamp-batch-root.js \
   stamp-batch-a.css stamp-batch-a.js stamp-batch-b.css stamp-batch-b.js \
   stamp-batch-c.css stamp-batch-c.js grain.png stats-press.png; do
@@ -237,7 +237,7 @@ for coordination_lock in \
     "0:$bootstrap_gid:660:1" ] \
     || fail "pre-v1 handoff provisioned an unsafe coordination lock: $coordination_lock"
 done
-for target in avian index.html styles.css bundles.css bundle-ui.js apt.js masks.json dims.json fonts assets favicon.png favicon.ico; do
+for target in avian index.html styles.css bundles.css bundle-ui.js collage-layout.js apt.js masks.json dims.json fonts assets favicon.png favicon.ico; do
   [ -L "$webroot/$target" ] || fail "missing webroot link after handoff: $target"
 done
 

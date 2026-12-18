@@ -62,7 +62,7 @@ echo example
 EOF
 
 for frontend_file in \
-  index.html styles.css bundles.css bundle-ui.js apt.js masks.json dims.json nest.webp nest-eggs.webp \
+  index.html styles.css bundles.css bundle-ui.js collage-layout.js apt.js masks.json dims.json nest.webp nest-eggs.webp \
   stamps.css stamps.js stamp-batch-root.css stamp-batch-root.js \
   stamp-batch-a.css stamp-batch-a.js stamp-batch-b.css stamp-batch-b.js \
   stamp-batch-c.css stamp-batch-c.js grain.png stats-press.png; do
@@ -657,7 +657,7 @@ if [ ! -L /usr/local/bin/example.sh ] \
 fi
 
 for target in \
-  avian index.html styles.css bundles.css bundle-ui.js apt.js masks.json dims.json nest.webp nest-eggs.webp \
+  avian index.html styles.css bundles.css bundle-ui.js collage-layout.js apt.js masks.json dims.json nest.webp nest-eggs.webp \
   stamps.css stamps.js stamp-batch-root.css stamp-batch-root.js \
   stamp-batch-a.css stamp-batch-a.js stamp-batch-b.css stamp-batch-b.js \
   stamp-batch-c.css stamp-batch-c.js grain.png stats-press.png fonts assets \

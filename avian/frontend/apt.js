@@ -1861,6 +1861,7 @@
 
   // For the benchmark: forget every finished layout, here and in the worker,
   // so the next render is a first one.
+  collagePerf.cached = function () { return layoutCache.size; };
   collagePerf.cold = function () {
     layoutCache.clear();
     LAYOUT.reset();
