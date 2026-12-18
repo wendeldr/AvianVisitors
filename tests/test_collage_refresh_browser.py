@@ -45,11 +45,17 @@ def collage_page():
                 var FLY_PROB = 0, COLLAGE_PAD = 1, currentHours = 24, imageRevision = 'original';
                 var EMPTY_WINDOW_COPY = 'No birds heard';
                 function labelsOn() { return false; }
-                function loadMask() { return {}; }
+                // The lifetimes under test are the commit's, so the layout is a
+                // stand-in and runs inline, as it does for the frame's capture.
+                window.__avianFrameCapture = true;
+                var speciesKind = 'bird', educatorScopeGeneration = 0, labelEmEpoch = 1;
+                var LAYOUT = {VERSION: 1, emFor() {}, layout(job) {
+                    return {tiles: job.tiles.map((t, i) => ({i, x: 30 + i * 200, y: 30, fullW: t.fullW, fullH: t.fullH,
+                                                             labelPx: 0, labelRows: null, labelBox: null}))};
+                }};
+                function loadMask(slug) { return {id: slug, rec: {}}; }
                 function slugify(sci) { return sci.toLowerCase().replaceAll(' ', '-'); }
                 function tuning() { return {packingBudgetFrac: 0.3, minTileAreaFrac: 0.01, countExp: 0.4}; }
-                function assignLabels() {}
-                function maskPack(tiles) { return tiles.map((t, i) => ({...t, x: 30 + i * 200, y: 30})); }
                 function collageImageSrc(sci) { return 'http://collage.test/' + slugify(sci) + '.svg?v=' + imageRevision; }
                 function educatorScopeId() { return ''; }
                 function windowLabel() { return 'today'; }

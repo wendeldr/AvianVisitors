@@ -34,7 +34,9 @@ const refresh = {
   window: {},
   DATA: { calendar: {}, recent: null },
   educatorScopeBlocked: false, educatorDataLoading: false, educatorScopeGeneration: 0,
-  currentHours: 24, hourlyDate: null, console,
+  currentHours: 24, hourlyDate: null, console, speciesKind: 'bird',
+  pollUnchanged() { return false; }, renderStatsLists() {}, drawHistograms() {}, renderRhythm() {},
+  syncChartHeight() {}, renderAtlas() {}, __audioActiveStop: null,
   educatorScopeId() { return ''; },
   educatorScopeRequest() { return { generation: 0, scopeId: '' }; },
   scopedFetchJson(action) {

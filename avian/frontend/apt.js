@@ -159,6 +159,11 @@
   var SLIDE_MS = 480;
   var SWITCH_LEAD = SLIDE_MS - 100;   // atlas
   var STATS_LEAD = SLIDE_MS - 200;    // stats - begin a touch sooner
+  // That is the first visit to a view. Coming back to one already seen in
+  // this sitting is navigation, not an arrival: a quicker slide, the content
+  // starting almost at once, and the whole stagger over in RETURN_SPREAD.
+  var RETURN_SLIDE_MS = 280, RETURN_LEAD = 60, RETURN_SPREAD = 150;
+  var viewSeen = {};
   var VIEW_STORAGE_KEY = 'bird:view';
   function readSavedView() {
     var saved = parseInt(readLS(VIEW_STORAGE_KEY, '0'), 10);
@@ -174,6 +179,9 @@
     // a card is expanded (it sets the #sci= hash, which routes through go(2))
     // while already on the atlas - that must not retrigger the load-in.
     var switching = (i !== currentView);
+    var back = !!viewSeen[i];
+    viewSeen[i] = true;
+    if (views.style) views.style.transitionDuration = (switching && back ? RETURN_SLIDE_MS : SLIDE_MS) + 'ms';
     currentView = i;
     if (options.persist !== false) writeLS(VIEW_STORAGE_KEY, String(i));
     views.style.transform = 'translateX(-' + (i * 100) + '%)';
@@ -184,9 +192,9 @@
     if (!switching) return;
     // Replay the view's entrance animation on switch (collage bloom,
     // stats left-to-right, atlas row-by-row).
-    if (i === 0) playCollageEntrance();
-    else if (i === 1) playStatsEntrance(STATS_LEAD);
-    else if (i === 2) playAtlasEntrance(SWITCH_LEAD);
+    if (i === 0) playCollageEntrance(back ? RETURN_SPREAD : 0);
+    else if (i === 1) playStatsEntrance(back ? RETURN_LEAD : STATS_LEAD, back ? RETURN_SPREAD : 0);
+    else if (i === 2) playAtlasEntrance(back ? RETURN_LEAD : SWITCH_LEAD, back ? RETURN_SPREAD : 0);
   }
   btns.forEach(function (b) { b.addEventListener('click', function () { go(+b.dataset.i); }); });
   // Paint the restored sheet immediately. Pre-seeding the title avoids the
@@ -614,6 +622,8 @@
       STATS.byHour = new Array(24).fill(0);
     }
     if (typeof speciesTotals === 'object') speciesTotals = {};
+    // Nothing drawn or worked out for the scope being left outlives it.
+    if (typeof forgetCollage === 'function') forgetCollage();
     setEducatorDataLoading(true);
     if (typeof hourlyDate !== 'undefined') hourlyDate = null;
     if (typeof SPECIES_CACHE === 'object' && SPECIES_CACHE) SPECIES_CACHE = {};
@@ -1407,9 +1417,9 @@
         ART.keys[key] = true;
       });
     }
-    maskCache = {};
-    // Name labels hug each silhouette's edge; a new style has new outlines.
-    edgeFitCache = {};
+    // Decoded silhouettes and finished layouts are kept per mask record (see
+    // loadMask), so nothing is thrown away here: the style being left is
+    // still there to come back to.
     if (typeof POSTCARD_POSE_CACHE !== 'undefined') POSTCARD_POSE_CACHE = Object.create(null);
   }
 
@@ -1699,23 +1709,14 @@
       ellipseAspectBias: 2.1,
     };
   }
-  var GRID_STRIDE = 4; // viewport px per occupancy cell; smaller = slower
   var COLLAGE_PAD = 3; // breathing room (grid cells) around each bird;
-  // eased on narrow screens where birds are smaller.
-  // The lettering is thin ink and already carries LABEL_GAP of its own, so it
-  // does not need the silhouette's full dilation. A neighbour may nest close to
-  // a name without reading as crowded - decoupling this from COLLAGE_PAD keeps
-  // the bird-to-bird gap the collage was tuned on while stopping a label from
-  // reserving a bird-sized moat of empty paper around itself.
-  var COLLAGE_LABEL_PAD = 1;
+  // eased on narrow screens where birds are smaller. (The grid itself, and
+  // the lighter reserve around a name, live in collage-layout.js.)
   var FLY_PROB = 0.15; // chance a bird shows in its flight pose (rare); perched
   // otherwise. Rolled once per window appearance.
   var collagePose = {}; // sci -> 1 perched | 2 flight, persisted across polls;
   // cleared when a bird leaves the window so it rerolls.
 
-  // Decode and cache each mask once. Sparse cell-list form (only "on"
-  // cells) makes collision tests linear in opaque area, not total area.
-  var maskCache = {};
   var labelPathSeq = 0;   // unique ids for the label textPath targets
 
   // The lettering is filtered so it reads as ink laid into the print rather
@@ -1762,21 +1763,25 @@
     labelInkAdded = true;
     document.body.insertAdjacentHTML('beforeend', LABEL_INK_DEFS);
   }
+  // Masks are decoded by the layout module and kept under an id that belongs
+  // to the mask record itself, not to the species: Harper's outline and the
+  // Woodblock's for one bird are two records with two ids, so both stay
+  // decoded (with the outline traced from each) across a style switch, and a
+  // replaced bundle's records are new objects that can never be mistaken for
+  // the ones they replaced.
+  var LAYOUT = window.AvianLayout;
+  // The worker loads the very file the page did, version query and all, so
+  // the two can never be different releases of the layout.
+  var LAYOUT_SRC = (document.querySelector('script[src*="collage-layout.js"]') || {}).src || './collage-layout.js';
+  var maskIds = new WeakMap(), maskIdSeq = 0;
   function loadMask(slug) {
-    if (maskCache[slug]) return maskCache[slug];
     var rec = MASKS[slug];
     if (!rec) return null;
-    var bytes = atob(rec.bits);
-    var w = rec.w, h = rec.h;
-    var cells = [];
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        var i = y * w + x;
-        var b = bytes.charCodeAt(i >> 3);
-        if ((b >> (7 - (i & 7))) & 1) cells.push([x, y]);
-      }
-    }
-    return (maskCache[slug] = { w: w, h: h, cells: cells });
+    var id = maskIds.get(rec);
+    if (!id) { id = ++maskIdSeq; maskIds.set(rec, id); }
+    var mask = LAYOUT.putMask(id, rec);
+    mask.id = id; mask.rec = rec;
+    return mask;
   }
 
   function slugify(sci) {
@@ -1788,195 +1793,25 @@
   }
 
   // ---- Collage labels ----
-  // Optional handwritten name for each bird, always set along a path. The
-  // name rides a run of the bird's own outline - a back, a belly line, the
-  // leading edge of a wing - so it reads as part of the drawing rather than
-  // a caption parked beneath it. Type is sized from the tile and never from
-  // the run, so a short edge can still carry a long name: the lettering
-  // simply carries on past the bird into open paper along the line that edge
-  // established, which is how a name gets written beside a small drawing.
-  // Where a bird offers no run worth writing along at all, the name goes on
-  // a line drawn tangent to the silhouette, which exists for every shape, so
-  // no bird is left bare. Nothing is ever set level in the paper a bird
-  // leaves inside itself: that clearing is where the packer wants to nest
-  // the next bird. The whole em band of the lettering is proved clear of the
-  // silhouette before it is accepted, so no name ends up threaded through a
-  // bird's own feet. The lettering's box is what the packer reserves. On by
-  // default; saved on this device like the theme. ?labels=1|0 overrides both
-  // (that is how the frame's shoot can force them without localStorage).
-  // Two quantities that used to be one number. LABEL_NEAR is the paper the
-  // eye reads between the silhouette and the letters; LABEL_GAP is what the
-  // packer keeps clear around the lettering so a neighbour does not nest into
-  // the word. They were the same constant, so bringing the name closer to its
-  // own bird also let neighbours closer to the name, which is not what was
-  // asked for. Only LABEL_NEAR moved.
-  var LABEL_GAP = 3;        // px the packer reserves around the lettering
-  var LABEL_NEAR = 2;       // px of paper between silhouette and letters
-  var LABEL_MIN_PX = 9;     // below this the handwriting stops reading
-  var LABEL_MAX_PX = 21;
-  var LABEL_ASC = 0.80;     // Caveat's inked em band, above the baseline
-  var LABEL_DESC = 0.25;    // and below it
-  // Most ink one letter-width of a name may sit on: a shade above nothing.
-  // Small enough that one sample of one row across one letter refuses the
-  // placement, and not zero only because a bare equality on a floating-point
-  // sum is not a tolerance. The old 0.03 was set when refusing a placement
-  // left a bird bare; now that a name may run on past its edge, and a
-  // supporting line waits below that, there is always somewhere cleaner to
-  // go, and grazing costs 0.2% of the library's placements to forbid.
-  var LABEL_INK = 0.0025;
-  var LABEL_BOW = 0.06;     // how far a run may bow off its own chord
-  var LABEL_DEG = 55;       // lean at which a letter stops reading as upright
-  // How far past the end of its run the lettering may carry, per side, in em.
-  // The type is sized from the tile rather than from the run, so a short edge
-  // on a small bird still gets the whole name at a readable size: what a run
-  // has to do is point, not contain. Three ems is six or seven letters, which
-  // sounds a lot and is what a tall narrow heron or a round owl needs before
-  // it can be named at all. Raising it further keeps buying placements across
-  // the library, but the reserved box grows with it and the packer pays.
-  var LABEL_EXT = 3.0;
-  // Shortest run worth writing along, in em of the type being set. Below this
-  // the name is riding a tangent rather than an edge, and the tangent tier
-  // below does that job better than a stub of outline does.
-  var LABEL_RUN = 1.25;
-  // Steepest a supporting line may be drawn at. Well under LABEL_DEG: a line
-  // the bird did not draw has nothing to justify a rake, so it should read as
-  // level type set against the profile.
-  var LABEL_TAN = 30;
-  // Longest a name on a supporting line may be set, as a multiple of the
-  // tile's longer side. An edge label's overrun is bounded by LABEL_EXT
-  // either side of a run; a supporting line has no run, so without this a
-  // five-syllable name on a small bird would reserve most of a tile of open
-  // paper at each end and the packer would pay for all of it.
-  var LABEL_REACH = 1.15;
-  var LABEL_ADHERE = 0.9;   // of the supported span that must have ink beside it
-  // What a lean costs, as the share of an upright line a letter at the ceiling
-  // is still worth. It used to be a cliff: free below 40 degrees and worthless
-  // at 55, which priced a 54 degree run at a fifteenth of a level one. Every
-  // bird the owner holds up as right finishes between 44 and 50 degrees of
-  // letter lean, so the whole approved band was being sold at a discount, and
-  // a bird's steep back could never outscore a flat stub off its crown however
-  // much more of the name the back had beside it. The ceiling has not moved.
-  var LABEL_LEAN = 0.5;
-  // What a run bowed all the way to LABEL_BOW is worth against a dead straight
-  // one, in the final choice. A bow past that is refused outright either way.
-  var LABEL_BEND = 0.5;
-  // How hard attachment pushes: the power the finished share is raised to.
-  // Counted once it is worth less than a few degrees of tilt, and the
-  // difference between a name two thirds beside its bird and one wholly beside
-  // it is the whole complaint. Swept over 2 to 6 on the live set: at 2 the
-  // hummingbird stays on its crown and from 3 up it takes the back, so this
-  // sits inside the plateau rather than on its edge, and 3 and 4 give the same
-  // census bird for bird.
-  var LABEL_ATT = 4;
-  // What a run that cannot hold the whole name is still worth, as a share of
-  // one that can. Coverage ranks the shortlist, where its job is to keep stubs
-  // out; in the final choice it is mostly a second, worse measurement of what
-  // attachment now measures directly, so it is demoted rather than dropped.
-  var LABEL_HOLD = 0.4;
-  // Leading between the lines of a broken name, in em. Exactly Caveat's inked
-  // band, so the lower line's ascenders come up to where the upper line's
-  // descenders stop. Every extra em pushes the outer line another em off the
-  // bird, which is the thing wrapping exists to avoid.
-  var LABEL_LEAD = 1.05;
-  // Evenest break wins, and a break leaving less than this share of the longer
-  // line on the shorter one is refused: two lines of a length read as one
-  // written name, a long line and a stub read as a line that ran out of room.
-  var LABEL_EVEN = 0.40;
-  // What a broken name has to beat one line by. A second line can only sit
-  // further off the bird than the first, so breaking has to pay for itself.
-  var LABEL_KEEP = 0.94;
-  // A plain placement this snug against the bird, reserving no more than this
-  // share of a tile of fresh paper, is taken as it stands and nothing else is
-  // tried. Set where the shipped census separates the birds the owner approved
-  // from the ones he objected to, with nothing of his sitting near either line.
-  var LABEL_SNUG = 0.85;
-  var LABEL_ROOM = 0.25;
-  // Reach, in em, at which a finished label is asked how much of it still has
-  // bird beside it. Fixed, so a name pushed further out is charged for being
-  // further from the drawing rather than measured on its own terms.
-  var LABEL_BESIDE = 2.0;
-  // How many runs the second pass weighs. Pass one keeps the full shortlist,
-  // because its job is to find somewhere a bird with busy feet can go; pass two
-  // has the list in best-possible order and laying a name out on a run is the
-  // expensive part of the whole engine, so it stops once the tail cannot win.
-  // Extra clearance, in em, when a try lands on ink. Fine at the bottom and
-  // coarse at the top, because most refusals are a graze - one sample of one
-  // row of the band catching a claw - and a single coarse first step is what
-  // spends the whole of LABEL_NEAR back: a third of an em is six pixels at the
-  // largest type, so a name pushed off a hair of a bird ends up further out
-  // than it started. The steps below the old first one are the point of the
-  // ladder; the top of it is where the shipped one started. Each rung is three
-  // times the one below, so a bird pays roughly what it needs rather than the
-  // next third of an em: at the largest type the first step is half a pixel.
-  // Five rungs is where it stops paying - a finer ladder set the lettering no
-  // closer and cost time, a coarser one left a graze in the census.
-  var LABEL_LIFT = [0, 0.02, 0.06, 0.18, 0.45];
-  // How much bird a run has to have under it to be worth writing along, as a
-  // share of the deepest run on the SAME bird. A hummingbird's bill is dead
-  // level and longer than its back, so it wins on run length and on lean at
-  // once, and the name ends up a caption suspended over the bird's head. What
-  // rules it out is that there is nothing beneath it: an edge is worth writing
-  // along because the drawing continues underneath the letters.
-  //
-  // Measured against the bird's own shortlist rather than against a depth in
-  // pixels, because a heron is thin from bill to foot: the deepest run a heron
-  // offers is four and a half pixels, thinner in absolute terms than the bill
-  // this is meant to refuse, so an absolute floor takes away every run it has
-  // and drops it to a level tangent line - a placement the owner has already
-  // approved. Relative, all three of the heron's runs price at 1.000 and it
-  // does not move at all.
-  //
-  // Swept over the live set from 0.05 to 0.80: every value from 0.05 to 0.65
-  // gives the identical twenty-three, and Northern Mockingbird is the first
-  // approved bird to move, at 0.70.
-  var LABEL_SEAT = 0.35;
-  // Share of its own name a bird has to be able to lay along its edge, at the
-  // ordinary lean ceiling, before the overrun is allowed to curl.
-  //
-  // Measured over the live set as the outline the chosen run can grow into
-  // while a letter standing on it still reads upright, against the longest
-  // line it has to carry. Woodhouse's Scrub-Jay reaches 1.38 of its name that
-  // way, House Sparrow 0.98, Lesser Goldfinch 1.03, and the tightest bird that
-  // is already right, American Robin, 0.41. The three that read as lying
-  // across the head reach 0.32, 0.31 and 0.25. The two sets do not overlap and
-  // the gate sits in the gap: a bird with an edge keeps the straight overrun it
-  // was approved on, and only a bird with no edge to speak of is offered the
-  // curl. Swept: below 0.33 the Blackbird and Anna's stop being reached, at
-  // 0.41 the Robin starts to curl.
-  var LABEL_LEDGE = 0.36;
-  // Steepest the overrun may follow the bird round when that gate opens. Past
-  // LABEL_DEG on purpose: these are the birds whose back is steeper than a
-  // letter may stand, so the choice is between leaning further and leaving the
-  // back, and the owner has settled that one - hugging it may lean the name.
-  //
-  // Swept from 55 to 80 on the three birds it reaches, and it is a straight
-  // trade the whole way: the further the letters are allowed to lean, the
-  // further round the bird they get and the flatter their gap to it holds.
-  // At 68 the Blackbird holds 0.35 to 0.38 em from its first letter to its
-  // last, which is the profile of the birds he holds up as right, and Anna's
-  // falls from 0.41-1.24 to 0.29-0.79. This is the lowest ceiling that answers
-  // all three complaints; 72 and 74 flatten the Black-chinned further, at 68
-  // and 72 degrees of lean. Set here because the owner has approved leaning for
-  // the sake of hugging but has only ever seen it at 50, so this spends as
-  // little of that permission as the complaint allows.
-  var LABEL_CURL = 68;
+  // Optional handwritten name for each bird, set along a run of the bird's
+  // own outline. Choosing that run, and packing the birds around each other,
+  // is collage-layout.js; this file decides whether names are on, measures
+  // the handwriting face, and draws what the layout hands back.
   var labelParam = /[?&]labels=(1|0)\b/.exec(location.search);
   function labelsOn() {
     if (labelParam) return labelParam[1] === '1';
     return readLS('bird:labels', 'on') === 'on';
   }
   var labelCtx = document.createElement('canvas').getContext('2d');
-  var edgeFitCache = {};
   // Widths in em, because advance is exactly linear in font-size and the
-  // same few strings get asked for at a dozen sizes each per pack.
-  var labelEmCache = {};
-  function textEm(s) {
-    if (labelEmCache[s] === undefined) {
-      labelCtx.font = '600 100px Hand, cursive';
-      labelEmCache[s] = labelCtx.measureText(s).width / 100;
-    }
-    return labelEmCache[s];
-  }
+  // same few strings get asked for at a dozen sizes each per pack. The layout
+  // module keeps the table; a worker is sent the numbers, having no canvas
+  // font of its own to measure with.
+  LAYOUT.setMeasure(function (s) {
+    labelCtx.font = '600 100px Hand, cursive';
+    return labelCtx.measureText(s).width / 100;
+  });
+  var labelEmEpoch = 1;
   // Label widths are measured against the real face, so the first pack
   // has to wait for it. Otherwise the collage lays out to the fallback's
   // metrics and re-flows a moment later, which the frame's shoot can
@@ -1985,7 +1820,7 @@
   if (!labelFontReady) {
     var fontDone = function () {
       if (labelFontReady) return;
-      labelEmCache = {};        // anything measured so far was the fallback face
+      LAYOUT.resetEm(); labelEmEpoch++;   // anything measured so far was the fallback face
       labelFontReady = true;
       try { renderCollageFromData(); } catch (e) { }
     };
@@ -1997,1324 +1832,102 @@
     }
   }
 
-  // One cap for every bird so none shouts louder than another; where the
-  // name lands decides how far below that it sits. Keyed on the side of the
-  // equal-area square rather than the width alone, which is what stops a
-  // heron 37 across and 98 tall being refused a name before a placement is
-  // even sought. Keying on the longer side instead would let that same
-  // heron take larger type than a dove twice its area.
-  function labelCap(W, H) {
-    return Math.round(Math.min(LABEL_MAX_PX, Math.sqrt(W * H) * 0.16));
-  }
-
-  // Trace the silhouette's outline in order (Moore boundary walk). A
-  // per-column profile cannot see a wing's edge, which is exactly where a
-  // flying bird's longest straight run lives. Cached per slug: the trace
-  // is in mask space, so one result serves the tile at any size.
-  function outline(slug, mask) {
-    if (edgeFitCache[slug]) return edgeFitCache[slug];
-    var w = mask.w, h = mask.h, g = new Uint8Array(w * h), i;
-    for (i = 0; i < mask.cells.length; i++) g[mask.cells[i][1] * w + mask.cells[i][0]] = 1;
-    var at = function (x, y) { return (x < 0 || y < 0 || x >= w || y >= h) ? 0 : g[y * w + x]; };
-    var sx = -1, sy = -1, x, y;
-    for (y = 0; y < h && sx < 0; y++) for (x = 0; x < w; x++) if (g[y * w + x]) { sx = x; sy = y; break; }
-    if (sx < 0) { edgeFitCache[slug] = false; return false; }
-    var NB = [[-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1]];  // clockwise from west
-    var idxOf = function (dx, dy) {
-      for (var k = 0; k < 8; k++) if (NB[k][0] === dx && NB[k][1] === dy) return k;
-      return 0;
-    };
-    var pts = [[sx, sy]], bx = sx, by = sy, cx = sx - 1, cy = sy, guard = 0;
-    while (guard++ < 20000) {
-      var k0 = idxOf(cx - bx, cy - by), found = false;
-      for (var t = 1; t <= 8; t++) {
-        var j = (k0 + t) % 8, nx = bx + NB[j][0], ny = by + NB[j][1];
-        if (at(nx, ny)) {
-          cx = bx + NB[(j + 7) % 8][0]; cy = by + NB[(j + 7) % 8][1];
-          bx = nx; by = ny; found = true; break;
-        }
-      }
-      if (!found) break;
-      if (bx === sx && by === sy && pts.length > 2) break;
-      pts.push([bx, by]);
-    }
-    if (pts.length < 20) { edgeFitCache[slug] = false; return false; }
-    // even spacing, then a light smooth so single-pixel stair-steps do not
-    // read as curvature
-    var rs = [pts[0]], acc = 0;
-    for (i = 1; i < pts.length; i++) {
-      acc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-      if (acc >= 1.2) { rs.push(pts[i]); acc = 0; }
-    }
-    var n = rs.length, sm = [];
-    for (i = 0; i < n; i++) {
-      var ax = 0, ay = 0;
-      for (var d = -2; d <= 2; d++) { var q = rs[(i + d + n) % n]; ax += q[0]; ay += q[1]; }
-      sm.push([ax / 5, ay / 5]);
-    }
-    // The cells come along because the tangent tier needs how far the
-    // silhouette really reaches in a given direction, and the traced boundary
-    // is not that: the trace follows one connected edge, and the smoothing
-    // above pulls it a fraction inside the ink it came from.
-    edgeFitCache[slug] = { pts: sm, w: w, h: h, at: at, cells: mask.cells };
-    return edgeFitCache[slug];
-  }
-
-  // What makes an edge worth writing along, as one number in 0..1. Three
-  // things break the illusion that the name belongs to the drawing: too
-  // little of the name actually riding the bird, a baseline that visibly
-  // bows, and a baseline that rakes uphill across the bird. Each is
-  // normalised on its own and the three multiplied, so a run has to be
-  // respectable at all three rather than buy its way in on one - which is
-  // what the old additive score let a big steep label do.
-  //
-  // Coverage is the share of the name the edge itself carries, and it
-  // saturates at one: past the point where the edge holds the whole name,
-  // more edge buys nothing. That is what stops a bird's long tail underside
-  // beating the shorter, flatter line of its back, which is the reading the
-  // owner objected to. Straightness is chord over arc: 0.85 reads as a curve,
-  // 0.97 as a line.
-  //
-  // Lean is a cost, not a cliff. It used to pay out from 40 degrees down and
-  // nothing at all at the ceiling, so a run at 54 degrees was worth a fifteenth
-  // of a level one and a bird's own back could not outscore a flat stub off its
-  // crown at any amount of extra bird beside the name. Every bird the owner
-  // approves finishes at 44 to 50 degrees of letter lean, so that curve was
-  // pricing the reading he wants at a fraction of the reading he objected to.
-  // The ceiling is unchanged: baselineOk still refuses anything past LABEL_DEG.
-  //
-  // Called with cover 1 it returns the run's shape alone, which is what bounds
-  // a finished placement's worth from above.
-  function edgeQuality(cover, straight, tilt) {
-    var s = (straight - 0.85) / 0.12; if (s < 0) s = 0; if (s > 1) s = 1;
-    var l = 1 - (1 - LABEL_LEAN) * tilt / LABEL_DEG; if (l < 0) l = 0;
-    return (cover > 1 ? 1 : cover) * s * l;
-  }
-
-  // How much bird there is under one point of its own outline: how far a probe
-  // pushed inward along the normal stays in ink. A bill, a leg and a tail tip
-  // read a few pixels where a mantle reads tens.
-  //
-  // The inward side is found by probing both ways rather than taken from the
-  // winding, because outline() traces from wherever the first ink cell falls
-  // and so the sign is not fixed. A short break in the ink is stepped over: at
-  // roughly one mask cell per tile pixel a diagonal edge stair-steps, and
-  // stopping at the first miss would read every slope in the library as thin.
-  function inkDepth(out, W, H, p, tx, ty, cap) {
-    var nx = ty, ny = -tx, s, d, miss;
-    for (s = 1; s >= -1; s -= 2) {
-      if (!out.at(Math.round((p[0] + nx * s * 1.5) / W * out.w),
-                  Math.round((p[1] + ny * s * 1.5) / H * out.h))) continue;
-      miss = 0;
-      for (d = 1.5; d <= cap; d += 0.5) {
-        if (out.at(Math.round((p[0] + nx * s * d) / W * out.w),
-                   Math.round((p[1] + ny * s * d) / H * out.h))) miss = 0;
-        else if (++miss > 4) break;
-      }
-      return d - miss * 0.5;
-    }
-    return 0;
-  }
-
-  // Rank the runs the name could sit on, best first. Every (start, length)
-  // is scored, but only the best run out of each stretch of outline is kept,
-  // so the caller gets a handful of genuinely different edges rather than
-  // twenty shuffles of one. It needs several because whether a run is clear
-  // of the bird's own feet cannot be known until the lettering has been laid
-  // out on it.
-  //
-  // Type size comes from the tile, so a run's length is no longer what sets
-  // it: a run that cannot hold the whole name lets the lettering carry on
-  // past its ends instead. Length is cashed in for size only when even that
-  // overrun would exceed LABEL_EXT, at which point the largest type the run
-  // can aim is len / (nameEm - 2 * LABEL_EXT). A name shorter than the
-  // overrun budget on both sides has no such limit at all.
-  //
-  // `minPx` is the smallest type the caller will ever set on these runs, and
-  // it is what admits a run to the list; the caller re-checks each run
-  // against the size it is actually trying. Admitting at the largest size
-  // instead would hide short runs from the very retries that exist to use
-  // them.
-  //
-  // `fitEm` is the shortest line the name might break into, and it too only
-  // admits: a run a broken name could ride has to be in the list to be scored
-  // at all, or the break is refused before it has been considered. Ranking
-  // still uses the whole name, so a bird whose name does not break comes out
-  // on exactly the run it was on before.
-  //
-  // Straightness is measured against the run's own chord, not by summing
-  // per-step turning: the outline is resampled every 1.2px and smoothed, so
-  // that sum is mostly sampling noise and reads a dead straight back as a
-  // curve. Chord over arc catches a run that wanders; the bow at the quarter
-  // points catches the S that wanders back and would otherwise pass.
-  function pickEdge(out, W, H, nameEm, fitEm, maxPx, minPx) {
-    var P = out.pts.map(function (q) { return [q[0] / out.w * W, q[1] / out.h * H]; });
-    var n = P.length, seg = [], i, k;
-    for (i = 0; i < n; i++) {
-      var a = P[i], b = P[(i + 1) % n];
-      seg.push(Math.hypot(b[0] - a[0], b[1] - a[1]));
-    }
-    // How steeply a single letter would lean at each point of the outline. On
-    // a textPath a glyph stands on the LOCAL tangent, so a run whose chord is
-    // level can still finish with letters lying on their side; the chord
-    // angle alone was only ever a proxy for the thing the eye objects to.
-    // Measured over one letter's width, which is the stretch a glyph really
-    // sits on, and read back as a running maximum while each run grows, so
-    // the scan stays linear.
-    //
-    // The width is converted to outline samples rather than used in pixels
-    // directly, and never drops below one sample each way. The outline is
-    // resampled in MASK space, so on a tile drawn several times its mask a
-    // letter is narrower than one segment, and asking for the heading across
-    // less than a segment reads the resampling and not the bird - which is
-    // what refused a 120px-wide heron a name that an 80px-wide one got.
-    var lean = [], hoop = 0;
-    for (i = 0; i < n; i++) hoop += seg[i];
-    var half = Math.max(3, 0.45 * maxPx) / 2 / (hoop / n);
-    var arm = Math.max(1, Math.min(Math.round(n / 4), Math.round(half)));
-    for (i = 0; i < n; i++) {
-      var q0 = P[(i - arm + n) % n], q1 = P[(i + arm) % n];
-      var lv = Math.abs(Math.atan2(q1[1] - q0[1], q1[0] - q0[0]) * 180 / Math.PI);
-      lean.push(lv > 90 ? 180 - lv : lv);
-    }
-    var slack = 2 * LABEL_EXT, minRun = LABEL_RUN * minPx;
-    var slot = Math.max(1, Math.round(n * 0.025)), pot = [];
-    for (i = 0; i < n; i++) {
-      var len = 0, tilt = lean[i];
-      for (var L = 0; L < n * 0.62; L++) {
-        len += seg[(i + L) % n];
-        if (lean[(i + L) % n] > tilt) tilt = lean[(i + L) % n];
-        // The running maximum only grows, so a run past the ceiling can never
-        // come back under it and neither can anything longer starting here.
-        if (tilt >= LABEL_DEG) break;
-        if (L < 3) continue;                   // too few samples to have a shape
-        var a0 = P[i], a1 = P[(i + L) % n];
-        var cx = a1[0] - a0[0], cy = a1[1] - a0[1], chord = Math.hypot(cx, cy);
-        // Wrapped so far round the bird that its ends face each other, and
-        // nothing longer from this start can be one edge either. Tested from
-        // the third sample rather than from the shortest run worth using, so
-        // that where the scan gives up is a fact about the bird and not about
-        // how large the collage happens to be drawing it: the old order let a
-        // heron 120 wide be refused a name that the same heron at 80 was given.
-        if (chord < len * 0.5) break;
-        // Wandering, but not necessarily for good - a rounded crown ahead of a
-        // straight bill dips here and recovers a few samples later.
-        if (chord < len * 0.85 || len < minRun) continue;
-        // Admitted on the shortest line the name could break into and ranked
-        // on the whole name, so a run only half a name could ride reaches the
-        // scorer without changing where an unbroken name lands.
-        var px = fitEm <= slack ? maxPx
-          : Math.min(maxPx, Math.floor(len / (fitEm - slack)));
-        if (px < LABEL_MIN_PX) continue;
-        var cover = len / (nameEm * px);
-        var q = edgeQuality(cover, chord / len, tilt);
-        if (q <= 0) continue;
-        var g = (i / slot) | 0;
-        if (pot[g] && q <= pot[g].q) continue;
-        var bow = 0;
-        for (k = 1; k <= 3; k++) {
-          var m = P[(i + Math.round(L * k / 4)) % n];
-          var t = ((m[0] - a0[0]) * cx + (m[1] - a0[1]) * cy) / (chord * chord);
-          var d = Math.hypot(m[0] - a0[0] - cx * t, m[1] - a0[1] - cy * t) / chord;
-          if (d > bow) bow = d;
-        }
-        if (bow > LABEL_BOW) continue;
-        // shape is the run without its coverage: straight and not raking, and
-        // it is what a finished placement's worth is bounded by, since every
-        // other term of that worth is a share and cannot exceed one.
-        //
-        // Straightness here is the BOW, not the chord over the arc that ranks
-        // the shortlist. Chord over arc sums the trace's own sampling noise, so
-        // a short run is charged twice: once for being short, and again for the
-        // noise that being short buys it. On Anna's Hummingbird the nape reads
-        // 0.92 by that measure - nominally a curve - while its worst departure
-        // from its own chord is two percent of it, which is a line. The
-        // shortlist keeps chord over arc because it is the only term there that
-        // grows with length and so the only thing holding long runs up; the
-        // final choice, which has attachment to judge runs by, does not need it.
-        var bend = 1 - (1 - LABEL_BEND) * bow / LABEL_BOW;
-        pot[g] = { q: q, i: i, L: L, len: len, deg: tilt, cover: cover,
-                   shape: bend * edgeQuality(1, 1, tilt) };
-      }
-    }
-    var list = [];
-    for (k = 0; k < pot.length; k++) if (pot[k]) list.push(pot[k]);
-    // How far the outline carries on past a run before a letter standing on it
-    // would lean past `ceil`, in both directions and capped at `cap`. The run
-    // itself is where the scan stopped at LABEL_DEG, so at that ceiling this
-    // only recovers what the shortlist's own de-duplication and its
-    // straightness test gave up; above it, it is the rest of the bird's back.
-    function follow(i0, L0, ceil, cap) {
-      var wrap = function (v) { return ((v % n) + n) % n; };
-      var a = i0, b = i0 + L0, len = 0, fwd = 0, back = 0, pts = [], k, s;
-      for (k = 0; k <= L0; k++) len += seg[wrap(i0 + k)];
-      while (len < cap) {
-        var okF = lean[wrap(b + 1)] <= ceil, okB = lean[wrap(a - 1)] <= ceil;
-        if (!okF && !okB) break;
-        // Whichever side has grown the less, so the lettering stays centred on
-        // the run that was chosen for it rather than sliding along the bird as
-        // one side runs out of edge before the other.
-        if (okF && (!okB || fwd <= back)) { s = seg[wrap(b)]; b++; fwd += s; }
-        else { a--; s = seg[wrap(a)]; back += s; }
-        len += s;
-      }
-      for (k = a; k <= b; k++) pts.push(P[wrap(k)]);
-      return { pts: pts, len: len };
-    }
-    list.sort(function (x, y) { return y.q - x.q; });
-    // Deep enough that a bird with busy feet still has somewhere to go after
-    // its best few runs are refused. Building the point list for a run that
-    // never gets tried is the only cost, and the search stops at the first
-    // run the lettering actually clears.
-    list = list.slice(0, 16);
-    list.forEach(function (c) {
-      c.run = [];
-      for (var m = 0; m <= c.L; m++) c.run.push(P[(c.i + m) % n]);
-      // What this bird could lay along its own edge if the run were free to
-      // grow, which is what says whether it has an edge at all.
-      c.ledge = follow(c.i, c.L, LABEL_DEG, nameEm * maxPx).len;
-      // Grown to order rather than once and for all: how far the overrun has
-      // to reach is a property of the line of the name that ends up riding it,
-      // and a curl longer than that only gives the span somewhere to slide to.
-      c.grow = function (cap, ceil) { return follow(c.i, c.L, ceil, cap); };
-    });
-    // Price down the runs that lie along a thin protrusion. A bill is the
-    // flattest stretch a hummingbird offers, so it beats the bird's own back on
-    // lean and on length at once and the name comes out as a level caption hung
-    // over the drawing. The factor goes into the run's shape rather than into a
-    // gate of its own: shape is what merit is built from AND what the search's
-    // early break bounds a run by, so one multiplication is consistent in both,
-    // and a bird whose every edge is thin - a heron, a stilt - is scaled
-    // against its own best run and keeps the shortlist it had.
-    //
-    // Priced rather than filtered because the shortlist is also where a bird
-    // with busy feet goes when its good runs are refused: removing the thin
-    // runs outright doubled the number of library silhouettes that fell through
-    // to a supporting line. Priced this way a bill is still there to be used
-    // and is no longer worth using.
-    //
-    // Depth is held per outline sample and shared between runs that overlap,
-    // which is what keeps this off the profile: the probe is the expensive part
-    // and there are only ever as many probes as there are samples.
-    var dep = [], cap = W > H ? W : H, deep = 0, dsort, m2, sit;
-    function depAt(idx) {
-      if (dep[idx] === undefined) {
-        var a = P[(idx - 1 + n) % n], b = P[(idx + 1) % n];
-        var dx = b[0] - a[0], dy = b[1] - a[1], dL = Math.hypot(dx, dy) || 1;
-        dep[idx] = inkDepth(out, W, H, P[idx], dx / dL, dy / dL, cap);
-      }
-      return dep[idx];
-    }
-    for (k = 0; k < list.length; k++) {
-      // The median rather than the mean, because a run that leaves the body for
-      // its last two samples is still a run along the body.
-      dsort = [];
-      for (m2 = 0; m2 <= list[k].L; m2++) dsort.push(depAt((list[k].i + m2) % n));
-      dsort.sort(function (x, y) { return x - y; });
-      list[k].seat = dsort[dsort.length >> 1];
-      if (list[k].seat > deep) deep = list[k].seat;
-    }
-    for (k = 0; k < list.length; k++) {
-      sit = deep > 0 ? list[k].seat / (LABEL_SEAT * deep) : 1;
-      list[k].shape *= sit > 1 ? 1 : sit;
-    }
-    return list;
-  }
-
-
-  // How much silhouette a run of lettering would sit on, as the worst single
-  // letter-width window along it. The mean is no use as a gate: one claw
-  // through one letter ruins the name while barely moving the average.
-  // Sampling the baseline alone is worse than useless - a bird's legs are
-  // thinner than the spacing between outline points, so they fall between
-  // samples - so this walks the arc and sweeps the whole em band across the
-  // LOCAL normal, which is where the glyphs really sit: on a textPath they
-  // turn with the path, so a glyph's "up" is the path normal and not the
-  // screen's.
-  //
-  // Both step sizes come from the mask's own resolution rather than being
-  // fixed. A tile 52px wide carries a mask 60 cells across, so it is finer
-  // than one sample per tile pixel, and a band of 11 rows over 16 cells of
-  // mask steps straight over a claw. Undersampling here does not read as
-  // noise, it reads as a clean name with a foot drawn through it.
-  //
-  // Along the arc the rate is doubled, because out.at rounds to the nearest
-  // cell and one sample per cell can round two neighbours onto the same cell
-  // and skip the one between. Across the band it is not: a claw is long down
-  // the page and thin across it, so the rows meet it whatever the spacing,
-  // and doubling them costs a third of the time here for nothing.
-  function bandInk(out, pts, px, W, H) {
-    var res = Math.max(out.w / W, out.h / H);   // mask cells per tile pixel
-    var ROWS = Math.max(11, Math.ceil((LABEL_ASC + LABEL_DESC) * px * res) + 1);
-    var step = Math.min(1, 1 / (2 * res)), hits = [], i, j, r;
-    for (i = 1; i < pts.length; i++) {
-      var ax = pts[i - 1][0], ay = pts[i - 1][1];
-      var dx = pts[i][0] - ax, dy = pts[i][1] - ay, d = Math.hypot(dx, dy);
-      if (d < 1e-6) continue;
-      var ux = dx / d, uy = dy / d, n = Math.max(1, Math.round(d / step));
-      for (j = 0; j < n; j++) {
-        var qx = ax + dx * j / n, qy = ay + dy * j / n, hit = 0;
-        for (r = 0; r < ROWS; r++) {
-          var e = -LABEL_DESC + (LABEL_ASC + LABEL_DESC) * r / (ROWS - 1);
-          if (out.at(Math.round((qx + uy * e * px) / W * out.w),
-                     Math.round((qy - ux * e * px) / H * out.h))) hit++;
-        }
-        hits.push(hit / ROWS);
-      }
-    }
-    if (!hits.length) return 1;               // no geometry is not clean geometry
-    var win = Math.max(2, Math.round(px * 0.45 / step)), sum = 0, worst = 0;
-    if (hits.length <= win) {
-      for (i = 0; i < hits.length; i++) sum += hits[i];
-      return sum / hits.length;
-    }
-    for (i = 0; i < hits.length; i++) {
-      sum += hits[i];
-      if (i >= win) sum -= hits[i - win];
-      if (i >= win - 1 && sum / win > worst) worst = sum / win;
-      // Every caller only ever asks whether this exceeds LABEL_INK, and the
-      // answer can only get worse as the sweep goes on, so a name laid across
-      // a body is answered in its first few letters instead of its last.
-      if (worst > LABEL_INK) return worst;
-    }
-    return worst;
-  }
-
-  // How much of the lettering still has the bird beside it. Clearing ink by
-  // pushing the name further out has an end state where it floats free of the
-  // drawing and has stopped belonging to it, and nothing in the ink test can
-  // tell that apart from a good placement, because open paper reads clean
-  // either way. Probed along each letter's own normal, which is the direction
-  // the glyphs stand in on a textPath, and to both sides, since which side
-  // the bird is on is not this test's business.
-  function hugShare(out, pts, px, W, H, reachEm) {
-    var reach = px * reachEm + LABEL_NEAR, near = 0, all = 0, i, j, d;
-    for (i = 1; i < pts.length; i++) {
-      var ax = pts[i - 1][0], ay = pts[i - 1][1];
-      var dx = pts[i][0] - ax, dy = pts[i][1] - ay, L = Math.hypot(dx, dy);
-      if (L < 1e-6) continue;
-      var nx = -dy / L, ny = dx / L, n = Math.max(1, Math.round(L));
-      for (j = 0; j < n; j++) {
-        var x = ax + dx * j / n, y = ay + dy * j / n;
-        all++;
-        for (d = 0; d <= reach; d += 2) {
-          if (out.at(Math.round((x + nx * d) / W * out.w), Math.round((y + ny * d) / H * out.h)) ||
-              out.at(Math.round((x - nx * d) / W * out.w), Math.round((y - ny * d) / H * out.h))) {
-            near++; break;
-          }
-        }
-      }
-    }
-    return all ? near / all : 0;
-  }
-
-  // Push the run off the silhouette, every point along its own outward
-  // normal so a curving edge keeps an even gap instead of drifting into the
-  // ink at its ends. Letters grow upward from the baseline, so where the
-  // normal points down (the name sits under the bird) that growth heads back
-  // into the silhouette and the baseline has to clear a whole ascender;
-  // pointing up it only has to clear the descenders. The steepest point of
-  // the run sets the gap for all of it, so no letter dips in. `lift` buys
-  // extra clearance when a first try landed on ink.
-  //
-  // Which way is out is settled by which side carries less ink over the depth
-  // the lettering will occupy, summed down the whole run. Probing one side at
-  // one fixed depth reads a heron's bill - thinner than the probe is long -
-  // as open underneath, and lays the name back down through the bird's neck.
-  //
-  // The normal is read over about half an em of outline rather than over a
-  // fixed number of samples, because samples are spaced by the mask's
-  // resolution, which has nothing to do with how far the run is about to be
-  // pushed: on a small bird a two-sample window turns with every wobble in
-  // the trace and the offset line folds back through itself.
-  //
-  // `under` says the lettering ended up below the bird, which is what the
-  // caller needs in order to stack a second line further out rather than back
-  // through the drawing.
-  function offsetRun(run, out, W, H, px, lift) {
-    var n = run.length, nx = [], ny = [], plus = 0, minus = 0, down = 0, i, d, arc = 0;
-    for (i = 1; i < n; i++)
-      arc += Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]);
-    var win = Math.max(2, Math.round(px * 0.6 * (n - 1) / (arc || 1)));
-    for (i = 0; i < n; i++) {
-      var a = run[Math.max(0, i - win)], b = run[Math.min(n - 1, i + win)];
-      var vx = -(b[1] - a[1]), vy = (b[0] - a[0]), L = Math.hypot(vx, vy) || 1;
-      nx.push(vx / L); ny.push(vy / L);
-      for (d = 1; d <= 3; d++) {
-        var probe = d * px * 0.35;
-        if (out.at(Math.round((run[i][0] + vx / L * probe) / W * out.w),
-                   Math.round((run[i][1] + vy / L * probe) / H * out.h))) plus++;
-        if (out.at(Math.round((run[i][0] - vx / L * probe) / W * out.w),
-                   Math.round((run[i][1] - vy / L * probe) / H * out.h))) minus++;
-      }
-    }
-    var side = plus <= minus ? 1 : -1, lean = 0;
-    for (i = 0; i < n; i++) {
-      if (ny[i] * side > down) down = ny[i] * side;
-      lean += ny[i] * side;
-    }
-    var gap = LABEL_NEAR + px * (LABEL_DESC + (LABEL_ASC - LABEL_DESC) * down + (lift || 0));
-    var outp = [];
-    for (i = 0; i < n; i++)
-      outp.push([run[i][0] + nx[i] * side * gap, run[i][1] + ny[i] * side * gap]);
-    return { pts: outp, under: lean > 0 };
-  }
-
-  // Total length of a polyline, which is what decides whether a span has to
-  // be extended at all and how much of it the edge itself supports.
-  function arcLen(pts) {
-    var total = 0, i;
-    for (i = 1; i < pts.length; i++)
-      total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-    return total;
-  }
-
-  // Cut the span centred on the run's arc midpoint, exactly as long as the
-  // name, carrying on in a straight ray past either end when the edge is
-  // shorter. Centring on the edge is what stops a name sitting off at one end
-  // of a long wing.
-  //
-  // Both rays run along the run's own chord, which is the line the edge
-  // draws. Aiming them by the tangent at each end instead - by the final pair
-  // of points, or by the chord of the last stretch - reads the resampling and
-  // splays the two ends apart, and multiplying that by an extension several
-  // times the run's own length is what once sent a name hundreds of pixels
-  // off a small tile. Measured over the library, the chord beats every
-  // partial tangent on placement, on ink and on how far a name wanders.
-  //
-  // `toward` is the middle of the tile, and it only does anything when the
-  // name is longer than the edge. In that case every offset within the
-  // overrun still leaves the WHOLE edge underneath the lettering, so which
-  // one is taken cannot cost the name any of its bird; and the offset that
-  // sits over the tile rather than over the run's own midpoint is worth
-  // taking, because the packer reserves the lettering and paper claimed out
-  // past a bird's corner is paper a neighbour cannot nest into. Where the
-  // edge is the longer of the two there is no slack and the span is centred
-  // on the edge, which is what stops a name sitting off at one end of a wing.
-  function centredSpan(pts, want, toward) {
-    var seg = [], total = 0, i;
-    for (i = 1; i < pts.length; i++) {
-      var d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-      seg.push(d); total += d;
-    }
-    if (total <= 0) return pts;
-    function on(t) {
-      if (t <= 0) return pts[0];
-      var acc = 0;
-      for (var k = 0; k < seg.length; k++) {
-        if (acc + seg[k] >= t) {
-          var f = (t - acc) / seg[k];
-          return [pts[k][0] + (pts[k + 1][0] - pts[k][0]) * f,
-                  pts[k][1] + (pts[k + 1][1] - pts[k][1]) * f];
-        }
-        acc += seg[k];
-      }
-      return pts[pts.length - 1];
-    }
-    var head = pts[0], tail = pts[pts.length - 1];
-    var cx = tail[0] - head[0], cy = tail[1] - head[1];
-    var cL = Math.hypot(cx, cy) || 1;
-    var at = function (t) {
-      if (t < 0) return [head[0] + cx / cL * t, head[1] + cy / cL * t];
-      if (t > total) return [tail[0] + cx / cL * (t - total), tail[1] + cy / cL * (t - total)];
-      return on(t);
-    };
-    var mid = total / 2, half = want / 2, outp = [];
-    if (toward && want > total) {
-      var slack = (want - total) / 2;
-      var u = ((toward[0] - head[0]) * cx + (toward[1] - head[1]) * cy) / (cL * cL) * total;
-      mid = Math.max(mid - slack, Math.min(mid + slack, u));
-    }
-    var steps = Math.max(2, Math.round(want / 6));
-    for (i = 0; i <= steps; i++) outp.push(at(mid - half + want * i / steps));
-    // What the browser measures is this polyline, and its chords cut the
-    // corners of the arc they were sampled from, so where the run curves
-    // inside the span it comes out shorter than the length asked for. A path
-    // even a third of a pixel short of its string silently drops a glyph off
-    // the end, so the two ends are pushed out along their own headings until
-    // the polyline is as long as the name was told it would be.
-    var got = arcLen(outp), pad = (want - got) / 2;
-    if (pad > 0 && outp.length > 1) {
-      outp[0] = nudge(outp[0], outp[1], pad);
-      outp[outp.length - 1] = nudge(outp[outp.length - 1], outp[outp.length - 2], pad);
-    }
-    return outp;
-  }
-
-  // One point moved `d` further away from another, along the line between
-  // them. Used to make a sampled span up to its full length.
-  function nudge(from, toward, d) {
-    var dx = from[0] - toward[0], dy = from[1] - toward[1];
-    var L = Math.hypot(dx, dy) || 1;
-    return [from[0] + dx / L * d, from[1] + dy / L * d];
-  }
-
-  // A finished baseline pushed `d` further off the bird, which is how every
-  // line of a broken name after the one against the silhouette is made.
-  // Derived from the line the run itself carries rather than from a second
-  // offset of the run: two offsets of a traced outline are not one curve twice
-  // over, and where the outline bends tightly the same point of the bird lands
-  // in different places on them, which slides the lines of a name apart.
-  //
-  // Each vertex moves along the bisector of the two segments meeting there,
-  // and far enough along it that both segments end up the full d from the ones
-  // they came from. Pushing every point along an averaged normal instead
-  // leaves the segments closer than d wherever the line bends, and the lower
-  // line's ascenders come up into the upper line's descenders.
-  function stack(base, away, d, want) {
-    var n = base.length, outp = [], nx = [], ny = [], i, dx, dy, L, mx, my, m;
-    for (i = 1; i < n; i++) {
-      dx = base[i][0] - base[i - 1][0]; dy = base[i][1] - base[i - 1][1];
-      L = Math.hypot(dx, dy) || 1;
-      nx.push(dy / L * away); ny.push(-dx / L * away);
-    }
-    for (i = 0; i < n; i++) {
-      var j = i ? i - 1 : 0, k = i < n - 1 ? i : n - 2;
-      mx = nx[j] + nx[k]; my = ny[j] + ny[k];
-      L = Math.hypot(mx, my) || 1;
-      mx /= L; my /= L;
-      // The baseline may not turn as far as LABEL_DEG in one step, so the
-      // reach along the bisector never exceeds d by more than about a tenth
-      // and needs no mitre limit; the floor is there for arithmetic, not art.
-      m = mx * nx[j] + my * ny[j];
-      if (m < 0.5) m = 0.5;
-      outp.push([base[i][0] + mx * d / m, base[i][1] + my * d / m]);
-    }
-    // A bend stretches the outside of itself and squeezes the inside, so the
-    // pushed line comes back a little longer or shorter than the line it came
-    // from. A path even a third of a pixel short of its string silently drops
-    // a glyph off the end.
-    var pad = (want - arcLen(outp)) / 2;
-    if (pad > 0 && n > 1) {
-      outp[0] = nudge(outp[0], outp[1], pad);
-      outp[n - 1] = nudge(outp[n - 1], outp[n - 2], pad);
-    }
-    return outp;
-  }
-
-  // Is this baseline fit to set a name on? Two ways it is not, both properties
-  // of what will be drawn rather than of the run it came from, which is why
-  // neither can be settled while ranking edges.
-  //
-  // A segment leaning past LABEL_DEG lays a letter on its side, and one
-  // turning that far from the segment before it puts a chevron in the middle
-  // of the word - two letters either side of the limit are each upright enough
-  // on their own. The run's own lean does not settle either: pushing the run
-  // clear of the silhouette sharpens the curves that turn in on themselves.
-  //
-  // A segment running backwards along the span's own chord stacks letters on
-  // top of one another. Offsetting a run whose edge curls tightly crosses
-  // neighbouring normals over each other and the polyline folds; the fold is
-  // short, so it barely moves any average, and it wrecks the word.
-  //
-  // The span is cut into six-pixel steps, near enough one letter at these
-  // sizes, so each segment stands for a letter.
-  function baselineOk(pts, ceil) {
-    var ax = pts[pts.length - 1][0] - pts[0][0], ay = pts[pts.length - 1][1] - pts[0][1];
-    var aL = Math.hypot(ax, ay) || 1, i, dx, dy, d, was = null;
-    if (!ceil) ceil = LABEL_DEG;
-    for (i = 1; i < pts.length; i++) {
-      dx = pts[i][0] - pts[i - 1][0]; dy = pts[i][1] - pts[i - 1][1];
-      if ((dx * ax + dy * ay) / aL <= 0) return false;
-      d = Math.atan2(dy, dx) * 180 / Math.PI;
-      if (was !== null && Math.abs(d - was) >= LABEL_DEG) return false;
-      was = d;
-      if (d > 90) d = 180 - d; else if (d < -90) d = -180 - d;
-      if (Math.abs(d) >= ceil) return false;
-    }
-    return true;
-  }
-
-  // Last resort, and the reason no bird is left bare: a straight line drawn
-  // tangent to the silhouette. Every shape has one at every angle on both
-  // sides, so this always yields somewhere to write, and because the whole em
-  // band sits outside the supporting line the lettering is clear of ink by
-  // construction rather than by test. That is what makes the coverage a
-  // property of the rule: a silhouette added to the library in a year cannot
-  // go unnamed because its geometry happened to defeat the search.
-  //
-  // Angle and side are chosen for how much of the name ends up with the bird
-  // beside it, divided down as the line rakes, so a line the bird half-hugs
-  // at the level beats one it hugs all along on a slope. A supporting line is
-  // not a line the bird drew, so it has nothing to justify a rake with.
-  function tangentSpan(out, W, H, px, want) {
-    var cells = out.cells, sx = W / out.w, sy = H / out.h, i, k, s, best = null;
-    var cx = 0, cy = 0;
-    for (i = 0; i < cells.length; i++) { cx += cells[i][0]; cy += cells[i][1]; }
-    cx = cx / cells.length * sx; cy = cy / cells.length * sy;
-    for (k = -LABEL_TAN; k <= LABEL_TAN; k += 5) {
-      var th = k * Math.PI / 180, ux = Math.cos(th), uy = Math.sin(th);
-      var nx = uy, ny = -ux;                  // where the ascenders point
-      var hi = -Infinity, lo = Infinity;
-      for (i = 0; i < cells.length; i++) {
-        var dd = cells[i][0] * sx * nx + cells[i][1] * sy * ny;
-        if (dd > hi) hi = dd;
-        if (dd < lo) lo = dd;
-      }
-      // out.at rounds a tile point to the nearest mask cell, so a cell's ink
-      // reaches half a cell past its own centre along each axis.
-      var half = Math.abs(nx) * sx / 2 + Math.abs(ny) * sy / 2;
-      var t = cx * ux + cy * uy;
-      for (s = 0; s < 2; s++) {
-        // Above the bird only the descenders reach back towards it; below it
-        // the whole ascender does, which is why a name set under a bird takes
-        // the deeper offset to keep its letters out of the feet.
-        var c = s ? hi + half + LABEL_NEAR + LABEL_DESC * px
-                  : lo - half - LABEL_NEAR - LABEL_ASC * px;
-        var pts = [[c * nx + (t - want / 2) * ux, c * ny + (t - want / 2) * uy],
-                   [c * nx + (t + want / 2) * ux, c * ny + (t + want / 2) * uy]];
-        var score = hugShare(out, pts, px, W, H, 1.3) / (1 + Math.abs(k) / LABEL_TAN);
-        if (!best || score > best.score) best = { score: score, deg: Math.abs(k), pts: pts };
-      }
-    }
-    return best;
-  }
-
-  // How much of a whole label still has the bird beside it, over however many
-  // lines it takes, each line counting for its own length. This is what the
-  // owner reads as the name belonging to the drawing, and what a name that
-  // overruns its edge in both directions fails: the middle has bird under it
-  // and the two ends are out over open paper.
-  function hugRows(out, rows, px, W, H, reachEm) {
-    var near = 0, all = 0, i, L;
-    for (i = 0; i < rows.length; i++) {
-      L = arcLen(rows[i].pts);
-      near += hugShare(out, rows[i].pts, px, W, H, reachEm) * L;
-      all += L;
-    }
-    return all ? near / all : 0;
-  }
-
-  // Where a name may break. Two lines are not a caption stacked in a clearing:
-  // both ride the same edge, one further out along the same normals. What
-  // breaking buys is that half a name needs half the run, so a bird whose only
-  // long edge is shorter than its own name can hold the whole thing beside
-  // itself instead of trailing it off both ends.
-  //
-  // Breaks are offered at the spaces only, and the evenest wins. Not at the
-  // hyphens: a hyphen in a bird's name sits inside a compound the name is built
-  // from, so breaking there gives "Great Black- / backed Gull" and "American
-  // Three- / toed Woodpecker", which read as a line that ran out of room rather
-  // than as a name written on two. Measured on the real face over the names
-  // outside this collage, a hyphen break is always the evener one, so shading it
-  // against the spaces cannot settle it; only refusing it does. A name with no
-  // space does not break at all, which is right: there is no reading of Mallard
-  // on two lines. Returns the whole name first and the break second, so a caller
-  // that wants one line takes the head of the list.
-  function breakName(name) {
-    var lays = [{ rows: [name], em: textEm(name) }];
-    var best = null, i, a, b, ea, eb, even;
-    for (i = 1; i < name.length - 1; i++) {
-      if (name.charAt(i) !== ' ') continue;
-      a = name.slice(0, i); b = name.slice(i + 1);
-      ea = textEm(a); eb = textEm(b);
-      even = ea < eb ? ea / eb : eb / ea;
-      if (even < LABEL_EVEN) continue;
-      if (!best || even > best.even)
-        best = { even: even, rows: [a, b], em: ea > eb ? ea : eb };
-    }
-    if (best) lays.push({ rows: best.rows, em: best.em });
-    return lays;
-  }
-
-  // Choose the line this bird's name rides, and hand back the baselines to set
-  // it on. Runs of the bird's own outline are tried best first, and nothing is
-  // accepted until the lettering has been proved clear of the ink and still
-  // beside the bird. If every run fails, the whole list is retried smaller, a
-  // point at a time: smaller type sits closer in, sweeps a shallower band and
-  // needs less run to carry it, which is usually all a bird with busy feet
-  // needs. Only when no run works at any size does the name go on a
-  // supporting line instead, so a bird that has an edge always gets the edge.
-  //
-  // Two passes, and the first one is the search this engine has always done:
-  // the whole name on one line, on the best run that will take it. Where that
-  // comes out snug against the bird and reserving little paper, it is taken and
-  // nothing else is tried, which is what keeps the birds already approved
-  // exactly where they are - weighing edges against each other and breaking a
-  // name are answers to problems those birds do not have.
-  //
-  // The second pass is for the birds the first one fails: a name that took a
-  // short level stretch off a crown and then overran it in both directions, so
-  // the drawing is only under its middle. Every run is laid out in full and the
-  // FINISHED lettering is scored, on how much of it has bird beside it above
-  // all. That can only be measured once the name is set; ranking runs by their
-  // own shape and length, as the first pass does, is a guess at it, and it is
-  // the guess that put those names on the crown.
-  function planLabel(out, name, W, H, maxPx) {
-    var lays = breakName(name), nameEm = lays[0].em, i, j, px, rode, best;
-    // Four points is as far as the type will give ground to find an edge.
-    // Further down it is conceding more than being on the bird's own line is
-    // worth, and a supporting line at full size reads better than a contour
-    // at half of it.
-    var floorPx = Math.max(LABEL_MIN_PX, maxPx - 4);
-    var cands = pickEdge(out, W, H, nameEm, lays[lays.length - 1].em, maxPx, floorPx);
-    var mid = [W / 2, H / 2], slack = 2 * LABEL_EXT;
-    // How far the lettering's own box reaches past the tile.
-    function spill(rows, px) {
-      var b = labelBounds(rows, px);
-      return Math.max(-b.dx0, -b.dy0, b.dx1 - W, b.dy1 - H);
-    }
-    // Open paper the lettering reserves outside its own tile, as a share of the
-    // tile. The worst edge decides how far a neighbour is pushed away; the area
-    // is what the packer actually loses, and it is the only one of the two that
-    // can say whether breaking a name paid, since a break trades a deeper box
-    // for a much narrower one.
-    function lost(rows, px) {
-      var b = labelBounds(rows, px);
-      var ox = Math.max(0, Math.min(b.dx1, W) - Math.max(b.dx0, 0));
-      var oy = Math.max(0, Math.min(b.dy1, H) - Math.max(b.dy0, 0));
-      return ((b.dx1 - b.dx0) * (b.dy1 - b.dy0) - ox * oy) / (W * H);
-    }
-    // Lay one setting of the name out on one run and hand back the lettering
-    // with the two things it is judged on: how much of it has bird beside it,
-    // and how much open paper it reserves off the tile.
-    function set(c, px, lay, ceil) {
-      var n = lay.rows.length, want = [], ranks = [], wide = 0, k, m, r, em;
-      if (!ceil) ceil = LABEL_DEG;
-      for (r = 0; r < n; r++) {
-        em = textEm(lay.rows[r]);
-        want.push(em * px + 4);
-        if (want[r] > want[wide]) wide = r;
-      }
-      for (k = 0; k < LABEL_LIFT.length; k++) {
-        // Rank counts outwards from the line against the bird, which is the
-        // first line where the name sits under the bird - its ascenders are
-        // what has to clear the ink - and the last line where it sits above.
-        var off = offsetRun(c.run, out, W, H, px, LABEL_LIFT[k]);
-        for (r = 0; r < n; r++) ranks[r] = off.under ? r : n - 1 - r;
-        // The widest line is the one the run carries, at whatever clearance the
-        // silhouette forces at its own rank; the shorter lines are stacked off
-        // it. So it is the long line that follows the bird most closely, rather
-        // than whichever line happens to be written first.
-        var p = ranks[wide] ? offsetRun(c.run, out, W, H, px,
-                                        LABEL_LIFT[k] + ranks[wide] * LABEL_LEAD).pts
-                            : off.pts;
-        if (p[p.length - 1][0] < p[0][0]) p = p.slice().reverse();   // read left to right
-        var arc = arcLen(p), away = off.under ? -1 : 1;
-        // Every line is cut out of the widest line's own span before it is
-        // pushed, so the lines are centred on each other by construction
-        // whatever each one's overrun is, and a short line can never run past
-        // a long one.
-        // A function expression rather than a declaration: this sits inside the
-        // clearance loop and closes over that rung's own ranks and side, and a
-        // declaration in a block is not ES5.
-        var spread = function (base) {
-          var rows = [], r2, d, core;
-          for (r2 = 0; r2 < n; r2++) {
-            d = (ranks[r2] - ranks[wide]) * LABEL_LEAD * px;
-            core = r2 === wide ? base : centredSpan(base, want[r2]);
-            rows.push({ pts: d ? stack(core, away, d, want[r2]) : core,
-                        text: lay.rows[r2] });
-          }
-          return rows;
-        };
-        var try2 = [spread(centredSpan(p, want[wide]))];
-        // Where the name is longer than its edge, the tile-centred offset is
-        // worth trying ahead of the edge-centred one when it reaches less far
-        // past the tile. It is not always the tighter of the two: sliding
-        // along a tilted chord trades reach sideways for reach above or
-        // below, and a bird's own corner is sometimes the nearest thing to
-        // the middle of its tile. Whichever loses is still tried, because
-        // being tighter does not make it clear of the bird's feet.
-        if (want[wide] > arc) {
-          var alt = spread(centredSpan(p, want[wide], mid));
-          if (spill(alt, px) < spill(try2[0], px)) try2.unshift(alt);
-          else try2.push(alt);
-        }
-        for (m = 0; m < try2.length; m++) {
-          var rows = try2[m], good = true;
-          for (r = 0; r < n && good; r++) {
-            if (!baselineOk(rows[r].pts, ceil)) { good = false; break; }
-            if (bandInk(out, rows[r].pts, px, W, H) > LABEL_INK) { good = false; break; }
-            // Only the stretch the edge itself supports is asked to hug the
-            // bird. Past that the lettering is out in open paper on purpose,
-            // and charging it for that would refuse a name to every bird whose
-            // edges are shorter than its own name. Where the run is the longer
-            // of the two this is the line itself, exactly as before.
-            // A line that sits further out by construction - because it was
-            // lifted off ink, or because it is stacked off the line that was -
-            // is judged against a reach that grows the same way.
-            if (hugShare(out, centredSpan(rows[r].pts, Math.min(want[r], arc)),
-                         px, W, H, 1.3 + LABEL_LIFT[k] + ranks[r] * LABEL_LEAD) < LABEL_ADHERE)
-              good = false;
-          }
-          if (good)
-            return { rows: rows, att: hugRows(out, rows, px, W, H, LABEL_BESIDE),
-                     lost: lost(rows, px) };
-        }
-      }
-      return null;
-    }
-    // What a finished placement is worth. Attachment is the term that answers
-    // the complaint, and it is raised to a power: counted once, the difference
-    // between a name two thirds beside its bird and one wholly beside it is
-    // worth less than a few degrees of tilt, which is how a level stub off a
-    // crown kept beating a back edge. Coverage is demoted rather than dropped -
-    // at full weight it is a second, worse measurement of what attachment now
-    // measures directly, and it is what bounded the back edges out of
-    // contention. Attachment, the paper term and the wrapping handicap are all
-    // shares that can only bring a plan down, so shape times coverage bounds the
-    // whole thing from above, which is what lets the search stop early.
-    function merit(c, lay, got) {
-      var hold = LABEL_HOLD + (1 - LABEL_HOLD) * (c.cover > 1 ? 1 : c.cover);
-      return c.shape * hold * Math.pow(got.att, LABEL_ATT) / (1 + got.lost) *
-             (lay.rows.length > 1 ? LABEL_KEEP : 1);
-    }
-    // The run and the setting come along so that the last look below can offer
-    // the same run a different overrun; the packer reads only px and rows.
-    function planned(c, lay, px, got) {
-      return { px: px, rows: got.rows, q: c.q, deg: c.deg, att: got.att,
-               lost: got.lost, merit: merit(c, lay, got), cand: c, lay: lay };
-    }
-    function fits(c, lay, px, broken) {
-      if (c.len < LABEL_RUN * px) return false;
-      // A name that can be written across its own drawing is not broken. The
-      // second line can only sit further off the bird than the first, so there
-      // has to be something one line cannot do before that is worth paying for.
-      if (broken && nameEm * px <= W) return false;
-      // Length is cashed in for size only where even the overrun budget cannot
-      // cover the shortfall, and a broken name has a shorter line to answer for
-      // than the whole name does.
-      return !(lay.em > slack && c.len < (lay.em - slack) * px);
-    }
-    // The last look at whichever plan won. A bird whose own edge cannot carry
-    // LABEL_LEDGE of its name has a name that leaves the drawing whichever way
-    // it is aimed - the run points, and three quarters of the word is a
-    // straight ray off its ends that the bird curves away from - so following
-    // the bird round is the only reading left in it. Every bird with an edge
-    // keeps the straight overrun it was approved on, untouched.
-    //
-    // Offered to the run already chosen and to nothing else, and taken only if
-    // the lettering comes out legal and no further off the bird than it was, so
-    // this can lose the search nothing: what it cannot improve it leaves alone.
-    // Judged AFTER the choice rather than during it, because a run's ledge is a
-    // fact about the bird and the choice is not: gating the search itself let a
-    // curl on a run that was never going to win change which run did.
-    function hug(p) {
-      if (!p || !p.cand || !p.cand.grow) return p;
-      var wide = 0, r, em;
-      for (r = 0; r < p.lay.rows.length; r++) {
-        em = textEm(p.lay.rows[r]);
-        if (em > textEm(p.lay.rows[wide])) wide = r;
-      }
-      var want = textEm(p.lay.rows[wide]) * p.px + 4;
-      if (p.cand.ledge >= LABEL_LEDGE * want) return p;
-      // The shallowest ceiling that gets the whole line onto the bird. Lean is
-      // what the reach costs, so it is spent a degree at a time and stops being
-      // spent the moment the edge is long enough: a back that carries its name
-      // at sixty-seven is not tipped to sixty-eight for the sake of a constant.
-      // Growing walks lengths already measured, so the ladder costs a loop and
-      // the one setting it leads to. Across the library it takes 41 placements
-      // back under sixty degrees and changes nothing else, and on the live set
-      // it is the Blackbird, which needs 67 and is charged 67.
-      var ceil = LABEL_DEG, grown, got;
-      do { ceil++; grown = p.cand.grow(want, ceil); } while (grown.len < want && ceil < LABEL_CURL);
-      got = set({ run: grown.pts }, p.px, p.lay, ceil);
-      // A ceiling long enough to carry the line is not the same as one the
-      // lettering will take. Where the shallow rung is refused the full curl is
-      // still there to be tried, so the ladder can only ever save lean and
-      // never cost a bird its curl.
-      if ((!got || got.att < p.att) && ceil < LABEL_CURL) {
-        ceil = LABEL_CURL;
-        got = set({ run: p.cand.grow(want, ceil).pts }, p.px, p.lay, ceil);
-      }
-      if (!got || got.att < p.att) return p;
-      p.rows = got.rows; p.att = got.att; p.lost = got.lost;
-      return p;
-    }
-    // Snug against the bird and reserving little paper beside it. Nothing a
-    // second line or another edge could fix, so the search stops on it.
-    function done(p) {
-      return p && p.att >= LABEL_SNUG && p.lost <= LABEL_ROOM;
-    }
-    // Best a run could possibly finish at: attachment, the paper it reserves and
-    // the wrapping handicap are all shares that can only bring it down. Pass two
-    // walks the runs in this order and stops the moment the standing plan beats
-    // what is left, which is exact - the same plan comes out as scoring all
-    // sixteen - and is what keeps the second pass affordable.
-    var order = cands.map(function (c, k) { return k; });
-    function bound(c) {
-      return c.shape * (LABEL_HOLD + (1 - LABEL_HOLD) * (c.cover > 1 ? 1 : c.cover));
-    }
-    order.sort(function (a, b) { return bound(cands[b]) - bound(cands[a]); });
-    for (px = maxPx; px >= floorPx; px--) {
-      best = null;
-      // Cleared for the whole list rather than as the loop goes, because the
-      // loop stops at its winner and the runs past it would keep a mark left
-      // over from the size before.
-      for (i = 0; i < cands.length; i++) cands[i].plain = false;
-      for (i = 0; i < cands.length; i++) {
-        if (!fits(cands[i], lays[0], px, false)) continue;
-        cands[i].plain = true;
-        rode = set(cands[i], px, lays[0]);
-        if (rode) { best = planned(cands[i], lays[0], px, rode); break; }
-      }
-      if (done(best)) return hug(best);
-      // Otherwise the name is trailing off its edge, or reserving a corner of
-      // the collage to do it, and every run is looked at again with the name
-      // free to break in two. Runs ahead of the one the plain setting took are
-      // not offered one line again, having just refused it.
-      //
-      // Whatever comes back may not have LESS of the name beside the bird than
-      // the plain setting already had. Without that floor the second look sells
-      // attachment back for a straighter run, which is the whole defect in
-      // reverse. Once attachment is good enough there is nothing left to
-      // protect, so the floor stops at LABEL_SNUG and a name may still give a
-      // little of it up to stop reserving open paper.
-      var floor = best ? Math.min(LABEL_SNUG, best.att) : 0;
-      for (i = 0; i < order.length && !done(best); i++) {
-        var c = cands[order[i]];
-        // Nothing left in the list can beat what is standing.
-        if (best && bound(c) <= best.merit) break;
-        for (j = 0; j < lays.length; j++) {
-          // One line has already been offered to every run pass one reached,
-          // and refused by all of them but the one whose result is standing.
-          if (!j && c.plain) continue;
-          if (!fits(c, lays[j], px, j > 0)) continue;
-          rode = set(c, px, lays[j]);
-          if (!rode || rode.att < floor) continue;
-          if (!best || merit(c, lays[j], rode) > best.merit)
-            best = planned(c, lays[j], px, rode);
-        }
-      }
-      if (best) return hug(best);
-    }
-    // Keyed on the tile's WIDTH, because a supporting line is near enough
-    // level and so the name runs across the bird rather than up it. Keyed on
-    // the longer side instead, a treecreeper drawn 110 across and 260 tall
-    // takes type sized for the 260 and reserves ninety pixels of open paper
-    // at each end of itself.
-    var tanPx = Math.max(LABEL_MIN_PX,
-                         Math.min(maxPx, Math.floor(LABEL_REACH * W / nameEm)));
-    var tan = tangentSpan(out, W, H, tanPx, nameEm * tanPx + 4);
-    return tan ? { px: tanPx, rows: [{ pts: tan.pts, text: name }], q: 0, deg: tan.deg }
-               : null;
-  }
-
-  // Reserve what the glyphs really cover, so the packer keeps neighbours off
-  // the lettering as well as off the bird. The band is swept the way the
-  // glyphs stand on it - perpendicular to the local heading - because on a
-  // tilted run the ascenders lean out sideways past the baseline's own box,
-  // and boxing the baseline alone lets a neighbour nest into them. Taken over
-  // every line of the name at once: a broken name is one label to the packer,
-  // and reserving its lines separately leaves the leading between them open
-  // for a neighbour to nest into.
-  function labelBounds(rows, px) {
-    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, r, i, s;
-    for (r = 0; r < rows.length; r++) {
-      var pts = rows[r].pts;
-      for (i = 0; i < pts.length; i++) {
-        var j = i ? i - 1 : 1, dx = pts[i][0] - pts[j][0], dy = pts[i][1] - pts[j][1];
-        if (i === 0) { dx = -dx; dy = -dy; }
-        var L = Math.hypot(dx, dy) || 1, nx = dy / L, ny = -dx / L;
-        for (s = -1; s <= 1; s += 2) {
-          var e = s < 0 ? -LABEL_DESC : LABEL_ASC;
-          var bx = pts[i][0] + nx * e * px, by = pts[i][1] + ny * e * px;
-          if (bx < x0) x0 = bx; if (bx > x1) x1 = bx;
-          if (by < y0) y0 = by; if (by > y1) y1 = by;
-        }
-      }
-    }
-    return { dx0: x0 - LABEL_GAP, dx1: x1 + LABEL_GAP,
-             dy0: y0 - LABEL_GAP, dy1: y1 + LABEL_GAP };
-  }
-
-  // The ascender/descender sweep of one stretch of a baseline (points
-  // [start..end]), boxed and gapped the same way labelBounds does the whole
-  // run. Shared by labelBounds' finer sibling below.
-  function sweepBox(pts, start, end, px) {
-    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, i, s;
-    for (i = start; i <= end; i++) {
-      var j = i ? i - 1 : 1, dx = pts[i][0] - pts[j][0], dy = pts[i][1] - pts[j][1];
-      if (i === 0) { dx = -dx; dy = -dy; }
-      var L = Math.hypot(dx, dy) || 1, nx = dy / L, ny = -dx / L;
-      for (s = -1; s <= 1; s += 2) {
-        var e = s < 0 ? -LABEL_DESC : LABEL_ASC;
-        var bx = pts[i][0] + nx * e * px, by = pts[i][1] + ny * e * px;
-        if (bx < x0) x0 = bx; if (bx > x1) x1 = bx;
-        if (by < y0) y0 = by; if (by > y1) y1 = by;
-      }
-    }
-    return { dx0: x0 - LABEL_GAP, dx1: x1 + LABEL_GAP,
-             dy0: y0 - LABEL_GAP, dy1: y1 + LABEL_GAP };
-  }
-  // The same swept band as labelBounds, but broken into a handful of sub-boxes
-  // that follow the baseline instead of one axis-aligned box spanning the whole
-  // run. A tilted or two-line name then reserves only its lettering and frees
-  // the corners of its bounding box, so a neighbour nests into them the way it
-  // does against the bird itself - which is what stops a label from opening a
-  // bird-sized gap the packer can't close. The on-screen bounds and the label
-  // SVG still use the single labelBounds box; only the packer reads these.
-  var LABEL_CHUNK = 4;   // baseline points per sub-box; fewer hugs a curve closer
-  function labelCells(rows, px) {
-    var cells = [], r, n, start, end;
-    for (r = 0; r < rows.length; r++) {
-      var pts = rows[r].pts;
-      n = pts.length;
-      if (n === 0) continue;
-      if (n === 1) { cells.push(sweepBox(pts, 0, 0, px)); continue; }
-      // Overlapping stretches (each starts on the previous one's last point)
-      // so consecutive boxes share an edge and leave no gap in the band.
-      for (start = 0; start < n - 1; start += LABEL_CHUNK) {
-        end = Math.min(n - 1, start + LABEL_CHUNK);
-        cells.push(sweepBox(pts, start, end, px));
-      }
-    }
-    return cells;
-  }
-
-  function assignLabels(tiles) {
-    // Recomputed before every pack: the shrink loop rescales tiles, and the
-    // placement has to be re-measured against the new silhouette size.
-    var on = labelsOn();
-    tiles.forEach(function (t) {
-      t.labelBox = null; t.labelRows = null; t.labelPx = 0; t.labelCells = null;
-      if (!on) return;
-      var name = t.data.com || t.data.sci;
-      if (!name) return;
-      var out = outline(t.slug, t.mask);
-      if (!out) return;
-      // A quiet bird may have a very small tile, but names-on still means
-      // every bird is named. The tangent fallback can carry readable type
-      // beyond the silhouette, and the packer reserves that whole label.
-      var maxPx = Math.max(LABEL_MIN_PX, labelCap(t.fullW, t.fullH));
-      var plan = planLabel(out, name, t.fullW, t.fullH, maxPx);
-      if (!plan) return;
-      t.labelPx = plan.px;
-      t.labelRows = plan.rows;
-      t.labelBox = labelBounds(plan.rows, plan.px);       // overall bbox: render + bounds
-      t.labelCells = labelCells(plan.rows, plan.px);      // sub-boxes: the packer
-    });
-  }
-
-  // Mask-aware nester. tiles: { fullW, fullH, mask, data }. Returns the
-  // same tiles with .x, .y assigned (top-left in viewport coords).
-  function maskPack(tiles, W, H, xBias, yBias, pad) {
-    var GW = Math.ceil(W / GRID_STRIDE) + 2;
-    var GH = Math.ceil(H / GRID_STRIDE) + 2;
-    var grid = new Uint8Array(GW * GH);
-
-    function cellRange(tile, tx, ty, c) {
-      // For mask cell (c[0], c[1]), return [gx0, gy0, gx1, gy1] (inclusive)
-      // in grid coords, clamped to the grid.
-      var sx = tile.fullW / tile.mask.w;
-      var sy = tile.fullH / tile.mask.h;
-      var x0 = (tx + c[0] * sx) / GRID_STRIDE | 0;
-      var y0 = (ty + c[1] * sy) / GRID_STRIDE | 0;
-      var x1 = (tx + (c[0] + 1) * sx) / GRID_STRIDE | 0;
-      var y1 = (ty + (c[1] + 1) * sy) / GRID_STRIDE | 0;
-      if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
-      if (x1 >= GW) x1 = GW - 1; if (y1 >= GH) y1 = GH - 1;
-      return [x0, y0, x1, y1];
-    }
-    function boxRange(b, tx, ty) {
-      // Grid-space rect for a tile-local box (dx0..dx1, dy0..dy1), mirroring
-      // cellRange's truncate + clamp. Used for each of the label's sub-boxes,
-      // which may sit above, below or beyond the silhouette.
-      var x0 = (tx + b.dx0) / GRID_STRIDE | 0;
-      var y0 = (ty + b.dy0) / GRID_STRIDE | 0;
-      var x1 = (tx + b.dx1) / GRID_STRIDE | 0;
-      var y1 = (ty + b.dy1) / GRID_STRIDE | 0;
-      if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
-      if (x1 >= GW) x1 = GW - 1; if (y1 >= GH) y1 = GH - 1;
-      return [x0, y0, x1, y1];
-    }
-    function collides(tile, tx, ty) {
-      var cells = tile.mask.cells;
-      for (var i = 0; i < cells.length; i++) {
-        var r = cellRange(tile, tx, ty, cells[i]);
-        for (var gy = r[1]; gy <= r[3]; gy++) {
-          var off = gy * GW;
-          for (var gx = r[0]; gx <= r[2]; gx++) {
-            if (grid[off + gx]) return true;
-          }
-        }
-      }
-      var lc = tile.labelCells;
-      if (lc) {
-        for (var li = 0; li < lc.length; li++) {
-          var lr = boxRange(lc[li], tx, ty);
-          for (var ly = lr[1]; ly <= lr[3]; ly++) {
-            var loff = ly * GW;
-            for (var lx = lr[0]; lx <= lr[2]; lx++) {
-              if (grid[loff + lx]) return true;
-            }
-          }
-        }
-      }
-      return false;
-    }
-    function stamp(tile, tx, ty) {
-      var cells = tile.mask.cells;
-      for (var i = 0; i < cells.length; i++) {
-        var r = cellRange(tile, tx, ty, cells[i]);
-        // Dilate the stamped footprint by `pad` cells so the next bird can't
-        // pack right up against this one - a uniform gap around every
-        // silhouette. collides() stays unpadded, so the gap is added once.
-        var gy0 = r[1] - pad, gy1 = r[3] + pad;
-        var gx0 = r[0] - pad, gx1 = r[2] + pad;
-        if (gy0 < 0) gy0 = 0; if (gx0 < 0) gx0 = 0;
-        if (gy1 >= GH) gy1 = GH - 1; if (gx1 >= GW) gx1 = GW - 1;
-        for (var gy = gy0; gy <= gy1; gy++) {
-          var off = gy * GW;
-          for (var gx = gx0; gx <= gx1; gx++) grid[off + gx] = 1;
-        }
-      }
-      var lc = tile.labelCells;
-      if (lc) {
-        // Each label sub-box gets a lighter dilation than the silhouette:
-        // neighbours keep their distance from the lettering, but only a hair of
-        // it, so the name reserves its glyphs and not a moat.
-        var lpad = Math.min(pad, COLLAGE_LABEL_PAD);
-        for (var li2 = 0; li2 < lc.length; li2++) {
-          var lr2 = boxRange(lc[li2], tx, ty);
-          var ly0 = lr2[1] - lpad, ly1 = lr2[3] + lpad;
-          var lx0 = lr2[0] - lpad, lx1 = lr2[2] + lpad;
-          if (ly0 < 0) ly0 = 0; if (lx0 < 0) lx0 = 0;
-          if (ly1 >= GH) ly1 = GH - 1; if (lx1 >= GW) lx1 = GW - 1;
-          for (var gy2 = ly0; gy2 <= ly1; gy2++) {
-            var off2 = gy2 * GW;
-            for (var gx2 = lx0; gx2 <= lx1; gx2++) grid[off2 + gx2] = 1;
-          }
-        }
-      }
-    }
-    function offGrid(tile, tx, ty) {
-      // True if the rendered tile bbox, or any of its label run, leaves
-      // the viewport.
-      var b = tile.labelBox;
-      if (tx < 0 || ty < 0 || tx + tile.fullW > W || ty + tile.fullH > H) return true;
-      if (!b) return false;
-      return tx + b.dx0 < 0 || ty + b.dy0 < 0 ||
-        tx + b.dx1 > W || ty + b.dy1 > H;
-    }
-
-    var cx = W / 2, cy = H / 2;
-    // Largest first so the cluster grows around the anchor.
-    tiles.sort(function (a, b) { return (b.fullW * b.fullH) - (a.fullW * a.fullH); });
-    var placed = [];
-    // Seeded PRNG keeps the layout stable across resizes.
-    var seed = 0x9E3779B9;
-    function rand() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
-
-    for (var i = 0; i < tiles.length; i++) {
-      var t = tiles[i];
-      var tx, ty;
-      if (i === 0) {
-        tx = cx - t.fullW / 2;
-        ty = cy - t.fullH / 2;
-        t.x = tx; t.y = ty;
-        stamp(t, tx, ty);
-        placed.push(t);
-        continue;
-      }
-      // Spiral outward. Stop the first ring that yields any non-colliding
-      // position - that ring is the tightest possible distance from
-      // centre. Within the ring, pick the position closest to the centre
-      // of mass of already-placed tiles (so cluster grows organically,
-      // not in fixed directions).
-      var comX = 0, comY = 0, comW = 0;
-      placed.forEach(function (p) {
-        var a = p.fullW * p.fullH;
-        comX += (p.x + p.fullW / 2) * a;
-        comY += (p.y + p.fullH / 2) * a;
-        comW += a;
-      });
-      comX /= comW; comY /= comW;
-
-      var best = null, bestCost = Infinity;
-      var step = Math.max(GRID_STRIDE, Math.min(t.fullW, t.fullH) * 0.05);
-      var maxR = Math.max(W, H);
-      var foundRing = -1;
-      var phase = rand() * Math.PI * 2;
-      for (var r = 0; r <= maxR; r += step) {
-        if (foundRing >= 0 && r > foundRing + step * 2) break;
-        var samples = Math.max(36, Math.floor(r / 1.6));
-        for (var k = 0; k < samples; k++) {
-          var theta = phase + (k / samples) * Math.PI * 2;
-          // Elliptical ring - stretched per axis: xBias>yBias gives a wide
-          // (landscape) cluster, yBias>xBias a tall (portrait) one.
-          var px = cx + r * xBias * Math.cos(theta) - t.fullW / 2;
-          var py = cy + r * yBias * Math.sin(theta) - t.fullH / 2;
-          if (offGrid(t, px, py)) continue;
-          if (collides(t, px, py)) continue;
-          // Distance to existing cluster centre of mass + small noise.
-          var dxx = (px + t.fullW / 2 - comX);
-          var dyy = (py + t.fullH / 2 - comY);
-          var cost = Math.hypot(dxx / xBias, dyy / yBias) + rand() * step * 0.5;
-          if (cost < bestCost) { bestCost = cost; best = { x: px, y: py }; }
-        }
-        if (best && foundRing < 0) foundRing = r;
-      }
-      if (best) {
-        t.x = best.x; t.y = best.y;
-        stamp(t, best.x, best.y);
-        placed.push(t);
-      } else {
-        // Couldn't fit anywhere - hide off-screen rather than overlap.
-        t.x = -99999; t.y = -99999;
-        placed.push(t);
-      }
-    }
-    return placed;
-  }
-
   function finishFrameRender(items, count) {
     if (!DATA || !DATA.recent || DATA.recent.species !== items || !DATA.recent.frame_capture_id) return;
     collage.setAttribute('data-frame-count', count);
     collage.setAttribute('data-frame-token', DATA.recent.frame_capture_id);
   }
 
-  function renderCollage(items, animate) {
-    collage.removeAttribute('data-frame-token');
-    collage.setAttribute('data-frame-revision', ++collageRenderRevision);
-    // Reuse loaded or pending images; retry failed loads on the next render.
-    var reusableImgs = {};
-    (collage.querySelectorAll ? collage.querySelectorAll('.gtile > img') : []).forEach(function (el) {
-      if (!el.complete || el.naturalWidth > 0) reusableImgs[el.getAttribute('src')] = el;
-    });
-    collage.innerHTML = '';
-    // Drop the previous render's hit-test tiles up front so a click or hover on
-    // the empty-nest state (or a collage that hasn't laid out yet) resolves to
-    // nothing, not to a stale bird from the last populated render. The populated
-    // path repopulates collagePlaced once the new tiles are placed.
-    collagePlaced = [];
-    collageHovered = null;
-    if (!items.length) {
-      // No birds heard yet: show an empty nest where the collage would be, with
-      // the status line beneath it. The frame (shoot.py) overrides the .empty
-      // text for the e-ink panel; the nest illustration is shared by both.
-      collage.innerHTML = '<div class="empty-nest">' +
-        '<img class="nest-img" src="nest.webp" alt="an empty nest" decoding="async">' +
-        '<p class="empty window-empty">' + EMPTY_WINDOW_COPY + '</p></div>';
-      // Bloom the nest in on the same cues as the collage (first load, window
-      // change, view switch); a silent poll/resize renders without animate. The
-      // class self-clears after the worst case so a throttled tab still ends
-      // with the nest visible, mirroring the tile entrance's safety net.
-      if (animate) {
-        var enest = collage.firstChild;
-        enest.classList.add('entering');
-        clearTimeout(collageEntranceT);
-        collageEntranceT = setTimeout(function () { enest.classList.remove('entering'); }, 900);
-      }
-      finishFrameRender(items, 0);
+  // ---- Collage pipeline ----
+  // A render is a request, a layout and a commit, and only the newest request
+  // ever commits. The layout - naming and packing the birds - is the slow
+  // part, so it runs in a worker and the collage already on screen stays up,
+  // and stays clickable, until its replacement is ready to be swapped in
+  // whole. Finished layouts are kept by what went into them, so going back to
+  // a range or a style that has been seen is a lookup, not a second pack.
+  var collageSeq = 0;           // newest request; anything older is stale
+  var collageShown = null;      // what is committed: { key, ctx, count }
+  var collageFirstDone = false; // the opening bloom has played
+  var collageBusyT = null, collageRetryT = null;
+  // ?packer=old lays out with the packer this one replaced, to compare them.
+  var COLLAGE_PACKER = /[?&]packer=old\b/.test(location.search) ? 'old' : 'new';
+  var LAYOUT_CACHE_MAX = 12;    // finished layouts kept (geometry only)
+  var layoutCache = new Map();
+  // ?layoutworker=0 keeps the layout on the page, for comparing the two paths.
+  var layoutWorker = null, layoutWorkerOff = /[?&]layoutworker=0\b/.test(location.search), layoutWorkerErrors = 0;
+  var layoutRunning = null, layoutWaiting = null;
+  var collagePoseSaved = {};    // view -> { sci: pose }, so a range comes back as it left
+  var collagePerf = window.__collagePerf = { hits: 0, misses: 0, worker: 0, here: 0, stale: 0, same: 0, evicted: 0, last: null };
+
+  // For the benchmark: forget every finished layout, here and in the worker,
+  // so the next render is a first one.
+  collagePerf.cold = function () {
+    layoutCache.clear();
+    LAYOUT.reset();
+    try { if (layoutWorker) layoutWorker.postMessage({ type: 'reset' }); } catch (e) { }
+  };
+
+  // Whose birds these are. A collage drawn for one of these is never left on
+  // screen while the next one's is prepared.
+  function collageContext() {
+    return speciesKind + '|' + educatorScopeId() + '|' + educatorScopeGeneration;
+  }
+  function collagePending(on) {
+    clearTimeout(collageBusyT);
+    if (!on) {
+      collage.removeAttribute('aria-busy');
+      collage.classList.remove('is-pending');
       return;
     }
-    // Silhouettes (DIMS/MASKS) load asynchronously for the active bundle. The
-    // startup loader retries with a capped backoff and renders the latest data
-    // after success, so do not spin a 12.5 Hz render loop while an updater owns
-    // the generation lock. (The empty-nest path above needs no silhouettes.)
-    if (!tablesReady) return;
-    if (labelsOn() && !labelFontReady) { setTimeout(function () { renderCollageFromData(animate); }, 60); return; }
-    var W = collage.clientWidth, H = collage.clientHeight;
-    if (!W || !H) { setTimeout(function () { renderCollageFromData(animate); }, 80); return; }
+    collage.setAttribute('aria-busy', 'true');
+    // Most layouts are back before anyone could notice; only a slow one dims.
+    collageBusyT = setTimeout(function () { collage.classList.add('is-pending'); }, 120);
+  }
+  function clearCollage() {
+    collage.textContent = '';
+    collagePlaced = [];
+    collageHovered = null;
+    collageShown = null;
+  }
+  // A scope or sign-in change: drop the collage, every remembered layout and
+  // pose, and disown whatever layout is still being worked out.
+  function forgetCollage() {
+    collageSeq++;
+    collage.removeAttribute('data-frame-token');
+    collagePending(false);
+    clearCollage();
+    layoutCache.clear();
+    collagePoseSaved = {};
+    liveStatsAt = 0;
+  }
+  // One retry timer, however many callers are waiting on the same thing.
+  function collageRetry(animate, ms) {
+    clearTimeout(collageRetryT);
+    collageRetryT = setTimeout(function () { renderCollageFromData(animate); }, ms);
+  }
+  function tileTitle(s) {
+    // Fallback for keyboard / screen-reader users - the visible hover
+    // pill is the primary affordance for sighted mouse users.
+    // "calls" (not "heard") because one bird can rack up dozens of
+    // detections in a session; "heard" implies distinct individuals.
+    var titleN = +s.n || 0;
+    var titlePeriod = educatorScopeId()
+      ? 'in ' + educatorScopeLabel(effectiveEducatorScope)
+      : windowLabel(currentHours, DATA.recent);
+    return (s.com || s.sci) + ' - ' + fmtN(titleN) + ' ' +
+      (titleN === 1 ? 'call' : 'calls') + ' ' + titlePeriod;
+  }
 
+  // Sizes, poses and names for these birds on this screen: everything the
+  // layout needs and nothing it does not. Cheap, and always on the page.
+  function buildCollageJob(items, W, H, viewKey) {
     // Tuning depends on bird count - same viewport, very different
     // pack densities for 6 vs 48 birds.
     var T = tuning(items.length);
     var vpArea = W * H;
     var budget = vpArea * T.packingBudgetFrac;
     var minArea = vpArea * T.minTileAreaFrac;
+    var saved = collagePoseSaved[viewKey] || {};
 
     // Step 1: build tiles + assign each a count-weighted SCORE (not a
     // final area yet). area-from-count uses a sub-linear exponent so
@@ -3325,16 +1938,17 @@
       var hasFlight = !!DIMS[base + '-2'];
       // Pose: perched by default, rarely flight (FLY_PROB), and only if a
       // flight render exists. Flight uses the <slug>-2 mask/aspect/image so
-      // the wings-spread silhouette nests correctly.
+      // the wings-spread silhouette nests correctly. A bird this view showed
+      // before comes back in the pose it had, which is also what lets the
+      // view's finished layout be found again.
       var pose = collagePose[s.sci];
-      if (pose === undefined) {
-        pose = (hasFlight && Math.random() < FLY_PROB) ? 2 : 1;
-        collagePose[s.sci] = pose;
-      }
-      if (pose === 2 && !hasFlight) { pose = 1; collagePose[s.sci] = 1; }
+      if (pose === undefined) pose = saved[s.sci];
+      if (pose === undefined) pose = (hasFlight && Math.random() < FLY_PROB) ? 2 : 1;
+      if (pose === 2 && !hasFlight) pose = 1;
       var slug = pose === 2 ? base + '-2' : base;
       var mask = loadMask(slug);
-      if (!mask && pose === 2) { pose = 1; slug = base; mask = loadMask(slug); collagePose[s.sci] = 1; }
+      if (!mask && pose === 2) { pose = 1; slug = base; mask = loadMask(slug); }
+      collagePose[s.sci] = pose;
       if (!mask) return null;
       var d = DIMS[slug];
       var n = +s.n; if (!n || isNaN(n)) n = 1;
@@ -3345,8 +1959,13 @@
       };
     }).filter(Boolean);
     // Reroll on re-entry: forget pose choices for species no longer in window.
-    var present = {}; items.forEach(function (s) { present[s.sci] = 1; });
-    Object.keys(collagePose).forEach(function (k) { if (!present[k]) delete collagePose[k]; });
+    var present = {}, keep = {};
+    items.forEach(function (s) { present[s.sci] = 1; });
+    Object.keys(collagePose).forEach(function (k) {
+      if (!present[k]) delete collagePose[k]; else keep[k] = collagePose[k];
+    });
+    if (!collagePoseSaved[viewKey] && Object.keys(collagePoseSaved).length >= 24) collagePoseSaved = {};
+    collagePoseSaved[viewKey] = keep;
 
     // Step 2: normalise so sum(area) ≈ budget. Then floor each tile
     // at minArea so even a 1-call bird stays legible.
@@ -3377,98 +1996,255 @@
     // Width-responsive: wide screens get a horizontal ellipse at full padding;
     // narrow/portrait screens a vertical ellipse with slightly tighter padding.
     var narrow = W <= 700;
-    var xBias = narrow ? 1 : T.ellipseAspectBias;
-    var yBias = narrow ? 1.7 : 1;   // gentler than the desktop bias so the
-    // portrait cluster stays a bit wider / less tall
-    var pad = narrow ? Math.max(1, COLLAGE_PAD - 1) : COLLAGE_PAD;
-    assignLabels(tiles);
-    var placed = maskPack(tiles, W, H, xBias, yBias, pad);
+    var on = labelsOn(), em = {};
+    var job = {
+      W: W, H: H,
+      xBias: narrow ? 1 : T.ellipseAspectBias,
+      yBias: narrow ? 1.7 : 1,   // gentler than the desktop bias so the
+      // portrait cluster stays a bit wider / less tall
+      pad: narrow ? Math.max(1, COLLAGE_PAD - 1) : COLLAGE_PAD,
+      labels: on, emEpoch: labelEmEpoch, em: em, packer: COLLAGE_PACKER,
+      tiles: tiles.map(function (t) {
+        var name = t.data.com || t.data.sci || '';
+        if (on && name) LAYOUT.emFor(name, em);
+        return { maskId: t.mask.id, name: name, fullW: t.fullW, fullH: t.fullH };
+      })
+    };
+    // Everything the geometry depends on. Two requests with the same key get
+    // the same layout, whichever range, poll or style asked.
+    var key = [LAYOUT.VERSION, COLLAGE_PACKER, W, H, job.xBias, job.yBias, job.pad, on ? labelEmEpoch : 0].join(',') + ';' +
+      job.tiles.map(function (t) {
+        return t.maskId + ':' + t.fullW.toFixed(3) + ':' + t.fullH.toFixed(3) + ':' + (on ? t.name : '');
+      }).join('|');
+    // Which pictures those tiles show. Not geometry, so not part of the key:
+    // corrected artwork for a bird reuses its layout but not its image.
+    var srcs = tiles.map(function (t) { return collageImageSrc(t.data.sci, t.pose, t.data.com); });
+    return { job: job, tiles: tiles, key: key, srcs: srcs, look: srcs.join('\n') };
+  }
 
-    // Scale-to-fit: iterate shrink + repack until every tile lands on
-    // screen. The old single-pass version dropped birds when one pass
-    // wasn't enough (narrow viewports + many species). Capped at 10
-    // iterations - by then the linear scale is ~0.5 of original, more
-    // than enough headroom for any viewport.
-    function clusterBounds(arr) {
-      var L = Infinity, R = -Infinity, T2 = Infinity, B = -Infinity;
-      arr.forEach(function (t) {
-        if (t.x < -1000) return;
-        // A label run can reach past the bbox on any side; the bounds
-        // must cover it or re-centring pushes lettering off-screen.
-        var b = t.labelBox;
-        var lx0 = t.x + (b ? Math.min(0, b.dx0) : 0);
-        var lx1 = t.x + t.fullW + (b ? Math.max(0, b.dx1 - t.fullW) : 0);
-        var ly0 = t.y + (b ? Math.min(0, b.dy0) : 0);
-        var ly1 = t.y + t.fullH + (b ? Math.max(0, b.dy1 - t.fullH) : 0);
-        if (lx0 < L) L = lx0;
-        if (lx1 > R) R = lx1;
-        if (ly0 < T2) T2 = ly0;
-        if (ly1 > B) B = ly1;
-      });
-      return { L: L, R: R, T: T2, B: B };
+  // Start the pictures downloading while the layout is still being worked
+  // out; the commit adopts these same elements, so nothing is fetched twice.
+  function preloadCollageImages(req, have) {
+    req.preloads = {};
+    req.srcs.forEach(function (src) {
+      if (have[src] || req.preloads[src]) return;
+      var img = document.createElement('img');
+      img.decoding = 'async';
+      img.src = src;
+      req.preloads[src] = img;
+    });
+  }
+  // Images worth adopting: on screen now and either loaded or still loading.
+  function collageImagePool() {
+    var pool = {};
+    (collage.querySelectorAll ? collage.querySelectorAll('.gtile > img') : []).forEach(function (el) {
+      if (!el.complete || el.naturalWidth > 0) pool[el.getAttribute('src')] = el;
+    });
+    return pool;
+  }
+
+  function layoutHere(req) {
+    var run = function () {
+      if (req.seq !== collageSeq) { collagePerf.stale++; return; }
+      var out;
+      try { out = LAYOUT.layout(req.job); } catch (e) { console.warn('collage layout failed', e); collageFailed(req); return; }
+      collagePerf.here++;
+      req.done(out);
+    };
+    // The frame's capture reads the collage straight after asking for it.
+    if (window.__avianFrameCapture) { run(); return; }
+    // Otherwise let the click that asked for this paint first: a frame, then
+    // a task, with a timer behind it for a tab that is not painting at all.
+    var ran = false, go = function () { if (!ran) { ran = true; run(); } };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(function () { setTimeout(go, 0); });
+    setTimeout(go, 150);
+  }
+  function layoutWorkerDown() {
+    layoutWorkerOff = true;
+    try { if (layoutWorker) layoutWorker.terminate(); } catch (e) { }
+    layoutWorker = null;
+    var req = layoutWaiting || layoutRunning;
+    if (layoutRunning) clearTimeout(layoutRunning.timer);
+    layoutRunning = layoutWaiting = null;
+    if (req) layoutHere(req);
+  }
+  function layoutInWorker(req) {
+    // One running, one waiting, and the one waiting is always the newest:
+    // a burst of clicks never queues a layout for each.
+    if (layoutRunning) { layoutWaiting = req; return; }
+    if (!layoutWorker) {
+      try {
+        layoutWorker = new Worker(LAYOUT_SRC);
+        layoutWorker.onmessage = function (ev) {
+          var m = ev.data || {}, done = layoutRunning;
+          if (!done || m.id !== done.seq) return;
+          clearTimeout(done.timer);
+          layoutRunning = null;
+          var next = layoutWaiting; layoutWaiting = null;
+          // A worker from an older release answers with an older version.
+          if (m.v !== LAYOUT.VERSION) { layoutRunning = done; layoutWaiting = next; layoutWorkerDown(); return; }
+          if (m.type !== 'done') {
+            console.warn('collage worker', m.message);
+            if (++layoutWorkerErrors >= 2) { layoutRunning = done; layoutWaiting = next; layoutWorkerDown(); return; }
+            if (next) layoutInWorker(next);
+            layoutHere(done);
+            return;
+          }
+          if (next) layoutInWorker(next);
+          collagePerf.worker++;
+          collagePerf.last = { ms: m.ms, stats: m.out.stats };
+          done.done(m.out);
+        };
+        layoutWorker.onerror = function () { layoutWorkerDown(); };
+      } catch (e) { layoutWorker = null; layoutWorkerOff = true; layoutHere(req); return; }
     }
-    var b = clusterBounds(placed);
-    for (var iter = 0; iter < 10; iter++) {
-      var missing = placed.some(function (t) { return t.x < -1000; });
-      var overflow = b.L < 0 || b.T < 0 || b.R > W || b.B > H;
-      if (!missing && !overflow) break;
-      // Base 0.93 linear shrink (≈ 0.86 area). If overflow, take the
-      // tighter of cluster-to-viewport ratios so we converge fast.
-      var scale = 0.93;
-      if (overflow) {
-        var clW = b.R - b.L, clH = b.B - b.T;
-        var sx = (W * 0.96) / Math.max(clW, W * 0.96);
-        var sy = (H * 0.94) / Math.max(clH, H * 0.94);
-        scale = Math.min(scale, sx, sy);
+    layoutRunning = req;
+    var masks = {};
+    req.tiles.forEach(function (t) { masks[t.mask.id] = t.mask.rec; });
+    req.timer = setTimeout(layoutWorkerDown, 6000);
+    try {
+      layoutWorker.postMessage({ type: 'job', id: req.seq, masks: masks, job: req.job });
+    } catch (e) { layoutWorkerDown(); }
+  }
+  // The layout could not be had at all. Keep what is on screen and stop
+  // saying a new one is coming.
+  function collageFailed(req) {
+    if (req.seq !== collageSeq) return;
+    collagePending(false);
+  }
+
+  function renderCollage(items, animate) {
+    var seq = ++collageSeq;
+    collage.removeAttribute('data-frame-token');
+    var ctx = collageContext();
+    // Never leave one station's or one kind's birds up while another's load.
+    if (collageShown && collageShown.ctx !== ctx) clearCollage();
+    if (!items.length) {
+      collagePending(false);
+      if (collageShown && collageShown.key === 'empty' && !animate) { finishFrameRender(items, 0); return; }
+      collage.setAttribute('data-frame-revision', ++collageRenderRevision);
+      // Drop the previous render's hit-test tiles so a click or hover on the
+      // empty-nest state resolves to nothing, not to a stale bird.
+      collagePlaced = [];
+      collageHovered = null;
+      // No birds heard yet: show an empty nest where the collage would be, with
+      // the status line beneath it. The frame (shoot.py) overrides the .empty
+      // text for the e-ink panel; the nest illustration is shared by both.
+      collage.innerHTML = '<div class="empty-nest">' +
+        '<img class="nest-img" src="nest.webp" alt="an empty nest" decoding="async">' +
+        '<p class="empty window-empty">' + EMPTY_WINDOW_COPY + '</p></div>';
+      collageShown = { key: 'empty', ctx: ctx, count: 0 };
+      // Bloom the nest in on the same cues as the collage (first load, window
+      // change, view switch); a silent poll/resize renders without animate. The
+      // class self-clears after the worst case so a throttled tab still ends
+      // with the nest visible, mirroring the tile entrance's safety net.
+      if (animate) {
+        var enest = collage.firstChild;
+        enest.classList.add('entering');
+        clearTimeout(collageEntranceT);
+        collageEntranceT = setTimeout(function () { enest.classList.remove('entering'); }, 900);
       }
-      tiles.forEach(function (t) { t.fullW *= scale; t.fullH *= scale; });
-      assignLabels(tiles);   // font tracks the new tile widths
-      placed = maskPack(tiles, W, H, xBias, yBias, pad);
-      b = clusterBounds(placed);
+      finishFrameRender(items, 0);
+      return;
     }
+    // Silhouettes (DIMS/MASKS) load asynchronously for the active bundle. The
+    // startup loader retries with a capped backoff and renders the latest data
+    // after success, so do not spin a render loop while an updater owns
+    // the generation lock. (The empty-nest path above needs no silhouettes.)
+    if (!tablesReady) return;
+    if (labelsOn() && !labelFontReady) { collageRetry(animate, 60); return; }
+    var W = collage.clientWidth, H = collage.clientHeight;
+    if (!W || !H) { collageRetry(animate, document.hidden ? 1000 : 120); return; }
 
-    // Re-centre the cluster in the viewport so a small cluster doesn't
-    // drift to one side from the spiral's center-of-mass bias.
-    var dx = W / 2 - (b.L + b.R) / 2;
-    var dy = H / 2 - (b.T + b.B) / 2;
-    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-      placed.forEach(function (t) { if (t.x > -1000) { t.x += dx; t.y += dy; } });
+    var req = buildCollageJob(items, W, H, ctx + '|' + currentHours);
+    req.seq = seq; req.items = items; req.ctx = ctx; req.animate = animate;
+
+    // Already showing exactly this: a poll that changed nothing the layout
+    // can see, a resize that ended where it began, the same answer arriving
+    // twice. Nothing moves; the tiles just take the new records, so counts
+    // and the range in each title stay true.
+    // A picture that failed to load is the exception: that is worth a fresh
+    // commit, which asks for it again.
+    if (collageShown && collageShown.key === req.key && collageShown.look === req.look && collagePlaced.length &&
+      !collagePlaced.some(function (t) {
+        var img = t.el && t.el.firstChild;
+        return !img || (img.complete && !img.naturalWidth);
+      })) {
+      collagePerf.same++;
+      collagePending(false);
+      collagePlaced.forEach(function (t) {
+        var s = req.tiles[t.i].data;
+        t.data = s;
+        t.el.title = tileTitle(s);
+        t.el.setAttribute('aria-label', s.com);
+        t.el.firstChild.alt = s.com || '';
+      });
+      if (collagePlaced.length === collageShown.count) finishFrameRender(items, collageShown.count);
+      return;
     }
+    // Nothing drawable (no illustration for any of these): an empty layout,
+    // which is deliberately not the empty-window state above.
+    var hit = req.tiles.length ? layoutCache.get(req.key) : { tiles: [] };
+    if (hit) {
+      if (req.tiles.length) { layoutCache.delete(req.key); layoutCache.set(req.key, hit); collagePerf.hits++; }   // most recent last
+      commitCollage(req, hit);
+      return;
+    }
+    collagePerf.misses++;
+    preloadCollageImages(req, collageImagePool());
+    collagePending(true);
+    req.done = function (out) {
+      layoutCache.set(req.key, out);
+      if (layoutCache.size > LAYOUT_CACHE_MAX) { layoutCache.delete(layoutCache.keys().next().value); collagePerf.evicted++; }
+      if (req.seq !== collageSeq) { collagePerf.stale++; return; }   // a newer request owns the collage
+      commitCollage(req, out);
+    };
+    if (layoutWorkerOff || window.__avianFrameCapture || typeof Worker !== 'function') layoutHere(req);
+    else layoutInWorker(req);
+  }
 
+  // Build the new collage off the page and swap it in whole: tiles, names,
+  // hover pill and hit-test data change together or not at all.
+  function commitCollage(req, out) {
+    collagePending(false);
+    collage.setAttribute('data-frame-revision', ++collageRenderRevision);
+    var pool = collageImagePool(), pre = req.preloads || {};
+    var focused = document.activeElement && collage.contains && collage.contains(document.activeElement)
+      ? document.activeElement.getAttribute('data-sci') : null;
+    var frag = document.createDocumentFragment(), refocus = null;
+    var placed = out.tiles.map(function (o) {
+      var t = req.tiles[o.i];
+      return {
+        i: o.i, mask: t.mask, data: t.data, pose: t.pose, slug: t.slug,
+        x: o.x, y: o.y, fullW: o.fullW, fullH: o.fullH,
+        labelPx: o.labelPx, labelRows: o.labelRows, labelBox: o.labelBox
+      };
+    });
     placed.forEach(function (r) {
       var s = r.data;
       // com flows through so the worker's JIT Gemini job uses the right
       // common name in its prompt for a freshly-detected species.
       // The per-species revision busts corrected art without evicting the
       // rest of the illustration library from edge caches.
-      var img = collageImageSrc(s.sci, r.pose, s.com);
+      var src = req.srcs[r.i];
       var btn = document.createElement('button');
       btn.className = 'gtile';
       btn.type = 'button';
       btn.setAttribute('data-sci', s.sci);
       btn.setAttribute('aria-label', s.com);
-      // Fallback for keyboard / screen-reader users - the visible hover
-      // pill below is the primary affordance for sighted mouse users.
-      // "calls" (not "heard") because one bird can rack up dozens of
-      // detections in a session; "heard" implies distinct individuals.
-      var titleN = +s.n || 0;
-      var titlePeriod = educatorScopeId()
-        ? 'in ' + educatorScopeLabel(effectiveEducatorScope)
-        : windowLabel(currentHours, DATA.recent);
-      btn.title = (s.com || s.sci) + ' - ' + fmtN(titleN) + ' ' +
-        (titleN === 1 ? 'call' : 'calls') + ' ' + titlePeriod;
+      btn.title = tileTitle(s);
       btn.style.left = r.x + 'px';
       btn.style.top = r.y + 'px';
       btn.style.width = r.fullW + 'px';
       btn.style.height = r.fullH + 'px';
-      btn.innerHTML = '<img loading="lazy" decoding="async" src="' + img + '" alt="' + escHtml(s.com) + '">';
-      var freshImg = btn.firstChild;
-      var keptImg = freshImg && reusableImgs[freshImg.getAttribute('src')];
-      if (keptImg) {
-        delete reusableImgs[freshImg.getAttribute('src')];
-        keptImg.alt = freshImg.alt;
-        btn.replaceChild(keptImg, freshImg);
-      }
+      // The picture already on screen for this bird, else the one that has
+      // been downloading since the layout was asked for, else a new one.
+      var img = pool[src] || pre[src];
+      if (img && img.complete && !img.naturalWidth) img = null;   // failed: ask again
+      if (img) { delete pool[src]; delete pre[src]; }
+      else { img = document.createElement('img'); img.decoding = 'async'; img.src = src; }
+      img.alt = s.com || '';
+      btn.appendChild(img);
       if (r.labelRows) {
         addLabelInk();
         // One baseline per line of the name, each riding the line the planner
@@ -3503,26 +2279,45 @@
           body + '</svg>');
       }
       r.el = btn;
-      collage.appendChild(btn);
+      if (focused && focused === s.sci) refocus = btn;
+      frag.appendChild(btn);
     });
-    // Hover pill - created once per render so collage.innerHTML='' at
-    // the top of this function doesn't strand a stale node. mousemove
-    // populates its text from hit.data so the count is whatever the
-    // current window's data says.
+    // Hover pill - one per commit, so the swap below never strands a stale
+    // node. mousemove populates its text from hit.data so the count is
+    // whatever the current window's data says.
     var tip = document.createElement('div');
     tip.id = 'collageTip';
     tip.className = 'collage-tip';
     tip.setAttribute('aria-hidden', 'true');
-    collage.appendChild(tip);
+    frag.appendChild(tip);
+
+    collage.textContent = '';
+    collage.appendChild(frag);
     // Stash the placed tiles so the alpha-mask hit-tester (below) can
     // resolve which silhouette the cursor is actually over.
     collagePlaced = placed.filter(function (t) { return t.x > -1000; });
+    collageHovered = null;
+    collageShown = { key: req.key, look: req.look, ctx: req.ctx, count: placed.length };
+    if (refocus && refocus.focus) { try { refocus.focus({ preventScroll: true }); } catch (e) { } }
 
-    // Bloom the birds in from the centre outward, but only when asked
-    // (first load, window change, view switch) - never on the silent 30s
-    // poll or a resize, which render without the animate flag.
-    if (animate) playCollageEntrance();
-    if (placed.length && collagePlaced.length === placed.length) finishFrameRender(items, placed.length);
+    // Bloom the birds in from the centre outward the first time; after that a
+    // new range or style simply fades in, since the visitor asked for it and
+    // is waiting. Never on the silent 30s poll or a resize, which render
+    // without the animate flag.
+    if (req.animate) {
+      if (collageFirstDone) playCollageSwap(); else playCollageEntrance();
+    }
+    collageFirstDone = true;
+    if (placed.length && collagePlaced.length === placed.length) finishFrameRender(req.items, placed.length);
+  }
+
+  // A quick fade for a collage that replaces another.
+  var collageSwapT = null;
+  function playCollageSwap() {
+    clearTimeout(collageEntranceT);
+    clearTimeout(collageSwapT);
+    collage.classList.add('swapping');
+    collageSwapT = setTimeout(function () { collage.classList.remove('swapping'); }, 220);
   }
 
   // Staggered centre-out entrance: each tile fades + scales in, delayed by
@@ -3530,18 +2325,22 @@
   // middle out. Re-applied with a reflow reset so it can replay on demand
   // (e.g. switching back to the collage view).
   var collageEntranceT = null;
-  function playCollageEntrance() {
-    var tiles = [].slice.call(collage.querySelectorAll('.gtile'));
-    if (!tiles.length) return;
+  // `spread`: ms from the centre bird to the outermost; the full bloom when
+  // not given, a much shorter one for a view being returned to.
+  function playCollageEntrance(spread) {
+    // Distances come from the layout's own numbers, not from asking the page
+    // where each tile ended up, which would force a layout per tile.
     var cx = collage.clientWidth / 2, cy = collage.clientHeight / 2;
     var maxD = 1;
-    var info = tiles.map(function (t) {
-      var d = Math.hypot((t.offsetLeft + t.offsetWidth / 2) - cx,
-        (t.offsetTop + t.offsetHeight / 2) - cy);
+    var info = collagePlaced.filter(function (t) { return t.el; }).map(function (t) {
+      var d = Math.hypot((t.x + t.fullW / 2) - cx, (t.y + t.fullH / 2) - cy);
       if (d > maxD) maxD = d;
-      return { el: t, d: d };
+      return { el: t.el, d: d };
     });
-    var SPREAD = 520;   // ms from the centre bird to the outermost
+    if (!info.length) return;
+    clearTimeout(collageSwapT);
+    collage.classList.remove('swapping');
+    var SPREAD = spread || 520;
     info.forEach(function (o) {
       o.el.classList.remove('entering');
       o.el.style.animationDelay = ((o.d / maxD) * SPREAD).toFixed(0) + 'ms';
@@ -3568,14 +2367,20 @@
   // begins as the view settles (not while it's still sliding in). The cards'
   // `backwards` fill keeps them hidden during the lead, so there's no flash.
   // In-place re-renders (sort change) pass no lead - they fire immediately.
-  function playAtlasEntrance(lead) {
+  // spread: when given, the whole cascade is squeezed into that many ms (a
+  // view being returned to) instead of running at its full pace.
+  function playAtlasEntrance(lead, spread) {
     lead = lead || 0;
     var grid = document.getElementById('atlasGrid');
     if (!grid) return;
     var cards = [].slice.call(grid.querySelectorAll('.bird-card'));
     if (!cards.length) return;
     var rowOf = {};
-    var uniqTops = cards.map(function (c) { return c.offsetTop; })
+    // Every position is read before anything is written: reading one inside
+    // the loop that restyles the cards made the browser lay the grid out
+    // again for each card.
+    var tops = cards.map(function (c) { return c.offsetTop; });
+    var uniqTops = tops.slice()
       .sort(function (a, b) { return a - b; })
       .filter(function (v, i, a) { return i === 0 || v !== a[i - 1]; });
     uniqTops.forEach(function (t, i) { rowOf[t] = i; });
@@ -3584,9 +2389,10 @@
     // the one above is ~1/5 in) instead of reading as one simultaneous fade.
     // MAX_ROW caps the stagger so a long lifelist's off-screen rows don't crawl.
     var PER_ROW = 90, MAX_ROW = 10;
-    cards.forEach(function (c) {
+    if (spread) PER_ROW = Math.max(1, Math.round(spread / MAX_ROW));
+    cards.forEach(function (c, n) {
       c.classList.remove('entering');
-      var row = rowOf[c.offsetTop] || 0;
+      var row = rowOf[tops[n]] || 0;
       c.style.animationDelay = (lead + Math.min(row, MAX_ROW) * PER_ROW) + 'ms';
     });
     void grid.offsetWidth;
@@ -3603,11 +2409,11 @@
   // lead: see playAtlasEntrance. On a view switch the whole graph is held
   // hidden until the slide settles, then populates left-to-right; in-place
   // re-renders (window-picker change) pass no lead and animate immediately.
-  function playStatsEntrance(lead) {
+  function playStatsEntrance(lead, spread) {
     lead = lead || 0;
     var plot = document.querySelector('.stats-tl-plot');
     if (!plot) return;
-    var SPREAD = 460;
+    var SPREAD = spread || 460;
     // The whole graph populates left-to-right: columns, gridlines and
     // x-ticks stagger by their x%; the y-axis leads (delay 0) and the side
     // panel trails. animationDelay carries the per-element offset.
@@ -3656,14 +2462,7 @@
       if (px < t.x || py < t.y || px > t.x + t.fullW || py > t.y + t.fullH) continue;
       var mx = ((px - t.x) / t.fullW * t.mask.w) | 0;
       var my = ((py - t.y) / t.fullH * t.mask.h) | 0;
-      // Build a fast lookup set once per mask.
-      if (!t.mask._set) {
-        var set = {};
-        var cells = t.mask.cells;
-        for (var c = 0; c < cells.length; c++) set[cells[c][0] + '|' + cells[c][1]] = 1;
-        t.mask._set = set;
-      }
-      if (t.mask._set[mx + '|' + my]) return t;
+      if (LAYOUT.maskAt(t.mask, mx, my)) return t;
     }
     return null;
   }
@@ -7430,18 +6229,42 @@
     syncChartHeight();
   }
 
-  function refreshStatsContext(animate) {
+  // When the live (today's) stats, first-heard list and hourly grid were last
+  // fetched, and for whom. None of the three depends on the range picker, so
+  // a range change inside one poll interval reuses them instead of asking the
+  // station for the same answers again.
+  var liveStatsAt = 0, liveStatsCtx = '';
+  var LIVE_STATS_FRESH_MS = 30000;
+  function noteLiveStats(live) {
+    liveStatsAt = live ? Date.now() : 0;
+    liveStatsCtx = collageContext();
+  }
+  // `sharedRecent` is the recent request a range click has already made for
+  // the collage ({ fetching, hours, request }); the stats side reads the same
+  // answer instead of asking twice, and holds its own requests back until the
+  // collage's has come home so they do not compete with it on the station.
+  function refreshStatsContext(animate, sharedRecent) {
     var seq = ++statsContextSeq;
     var request = educatorScopeRequest();
     var forDate = currentHours >= 1000000 && !educatorScopeId() ? hourlyDate : null;
     var forHours = educatorScopeId() ? 1000000 : currentHours;
-    return Promise.all([
-      scopedFetchJson('stats', { date: forDate }, request),
-      scopedFetchJson('firstseen', { limit: 10, date: forDate }, request),
-      scopedFetchJson('recent', { hours: forHours, date: forDate }, request),
-      scopedFetchJson('rhythm', { hours: forHours, date: forDate }, request),
-      scopedFetchJson('hourly', { date: forDate }, request),
-    ]).then(function (parts) {
+    var share = sharedRecent && forDate === null && sharedRecent.hours === forHours
+      && sharedRecent.request.generation === request.generation && sharedRecent.request.scopeId === request.scopeId
+      ? sharedRecent.fetching : null;
+    var reuse = forDate === null && !request.scopeId && DATA.stats && DATA.firstseen && DATA.hourly
+      && liveStatsCtx === collageContext() && Date.now() - liveStatsAt < LIVE_STATS_FRESH_MS;
+    var gate = share
+      ? Promise.race([share.then(function () { }, function () { }), new Promise(function (resolve) { setTimeout(resolve, 400); })])
+      : Promise.resolve();
+    return gate.then(function () {
+      return Promise.all([
+        reuse ? DATA.stats : scopedFetchJson('stats', { date: forDate }, request),
+        reuse ? DATA.firstseen : scopedFetchJson('firstseen', { limit: 10, date: forDate }, request),
+        share || scopedFetchJson('recent', { hours: forHours, date: forDate }, request),
+        scopedFetchJson('rhythm', { hours: forHours, date: forDate }, request),
+        reuse ? DATA.hourly : scopedFetchJson('hourly', { date: forDate }, request),
+      ]);
+    }).then(function (parts) {
       if (!educatorBatchIsCurrent(parts, request)
         || seq !== statsContextSeq
         || (!request.scopeId && forDate !== hourlyDate)
@@ -7452,11 +6275,12 @@
       if (parts[2] && typeof parts[2].site_name === 'string') applySiteName(parts[2].site_name);
       DATA.rhythm = parts[3];
       DATA.hourly = parts[4];
+      if (!reuse) noteLiveStats(forDate === null && !request.scopeId);
       renderStatsContext(animate);
     }).catch(function (e) { console.warn('stats context fetch failed', e); });
   }
 
-  function refreshRecent(animate) {
+  function refreshRecent(animate, retried) {
     // Capture the window this fetch was issued for. If the user
     // changes the picker again before it resolves - or a slower poll
     // lands later - we discard the stale response so the collage
@@ -7464,14 +6288,25 @@
     var forHours = educatorScopeId() ? 1000000 : currentHours;
     var request = educatorScopeRequest();
     var kindAtStart = speciesKind;
-    return scopedFetchJson('recent', { hours: forHours }, request)
+    var fetching = scopedFetchJson('recent', { hours: forHours }, request);
+    function current() {
+      return request.generation === educatorScopeGeneration && kindAtStart === speciesKind
+        && forHours === (educatorScopeId() ? 1000000 : currentHours);
+    }
+    var done = fetching
       .then(function (j) {
-        if (request.generation !== educatorScopeGeneration || kindAtStart !== speciesKind
-          || forHours !== (educatorScopeId() ? 1000000 : currentHours)) return; // window or scope changed mid-flight
+        if (!current()) return; // window or scope changed mid-flight
         if (typeof j.site_name === 'string') applySiteName(j.site_name);
         DATA.recent = j; renderWindowDependent(animate);
       })
-      .catch(function (e) { console.warn('recent fetch failed', e); });
+      .catch(function (e) {
+        console.warn('recent fetch failed', e);
+        // The picker already says the new range; one more try before leaving
+        // the old collage under it until the next poll.
+        if (!retried && current()) setTimeout(function () { if (current()) refreshRecent(animate, true); }, 2000);
+      });
+    done.shared = { fetching: fetching, hours: forHours, request: request };
+    return done;
   }
   // What each view last drew from a full refresh. A silent poll whose data
   // matches is skipped; anything else (first load, window or station change)
@@ -7524,6 +6359,7 @@
       if (transactional && (!parts[0] || !parts[1] || !parts[2] || !parts[3]
         || !parts[4] || !parts[5] || !parts[6] || (calendarNeeded && !parts[7]))) return;
       var stillLiveStats = liveStats && (hourlyDate === null || !!educatorScopeId());
+      var sameHours = forHours === (educatorScopeId() ? 1000000 : currentHours);
       if (stillLiveStats && parts[0]) DATA.stats = parts[0];
       DATA.lifelist = parts[1];
       DATA.timeseries = parts[2];
@@ -7537,8 +6373,11 @@
         if (typeof parts[4].site_name === 'string') applySiteName(parts[4].site_name);
       }
       // A failed rhythm poll keeps the last-known chart rather than blanking it.
-      if (stillLiveStats && parts[5]) DATA.rhythm = parts[5];
+      // Rhythm is drawn for a range; one asked for before the picker moved is
+      // not this range's.
+      if (stillLiveStats && sameHours && parts[5]) DATA.rhythm = parts[5];
       if (stillLiveStats && parts[6]) DATA.hourly = parts[6];
+      if (stillLiveStats && parts[0] && parts[3] && parts[6] && typeof noteLiveStats === 'function') noteLiveStats(!request.scopeId);
       if (parts[7]) {
         DATA.calendar = parts[7];
         var cal = document.getElementById('statsCalendar');
@@ -7627,8 +6466,9 @@
     b.addEventListener('click', function () {
       if (currentHours < 1000000) hourlyDate = null;
       updateStatsDateNav();
-      refreshRecent(true);
-      refreshStatsContext(true);
+      // One request for the range's birds, read by both the collage and
+      // the stats page.
+      refreshStatsContext(true, refreshRecent(true).shared);
     });
   });
 
