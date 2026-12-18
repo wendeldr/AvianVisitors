@@ -9886,11 +9886,13 @@
   function applyPostcardPanelState(targetName) {
     var panels = postcardPanels();
     suspendPostcardPanelGroup(panels);
+    // The card is one flat scrolling page: every section stays open.
     panels.forEach(function (panel) {
-      panel.open = postcardPanelName(panel) === targetName;
+      panel.removeAttribute('name');
+      panel.open = true;
       clearPostcardPanelStyles(panel);
     });
-    restorePostcardPanelGroup(panels);
+    postcardPanelGroupName = '';
     postcardPanelTarget = targetName;
   }
 
@@ -9907,6 +9909,9 @@
   function openPostcardPanel(target) {
     var panels = postcardPanels();
     if (panels.length < 2 || panels.indexOf(target) === -1) return;
+    // Sections no longer collapse; asking for one only makes sure all are open.
+    settlePostcardPanels(postcardPanelName(target));
+    return;
 
     var targetName = postcardPanelName(target);
     if (!postcardPanelAnimations.length && postcardPanelTarget === targetName &&
@@ -10198,6 +10203,10 @@
     // Paint it synchronously so a long title never arrives a frame late and
     // reflows the identity panel while the stamp is landing.
     document.getElementById('modalCommon').textContent = (lifelistBird && lifelistBird.com) || sci;
+    // The card scrolls as one page: a new bird starts at the top.
+    if (document.querySelectorAll) {
+      Array.prototype.forEach.call(document.querySelectorAll('.postcard-scroll, .postcard-content'), function (el) { el.scrollTop = 0; });
+    }
     document.getElementById('modalAllTime').textContent = '-';
     document.getElementById('modalFirstSeen').textContent = '-';
     document.getElementById('modalRarity').textContent = '-';

@@ -4647,3 +4647,156 @@ body.av-local #dd-items  { display: block; }
   .postcard-when .when-line { font-size: 12.5px; }
   .postcard-when .when-grid { grid-auto-rows: 16px; font-size: 8.5px; }
 }
+
+
+/* ---- Bird popout: the name stays put, everything under it scrolls as one page.
+   Phones: name bar pinned at the top, then picture, icon board and sections.
+   Wider screens: picture on the left as before; on the right the name sits
+   above one scrolling column. No section scrolls inside itself. ---- */
+.postcard-facts { min-width: 0; display: flex; flex-direction: column; }
+.postcard-title {
+  position: relative; z-index: 4;
+  grid-column: 2; grid-row: 1;
+  padding: 12px 14px 9px;
+  border: 1px solid var(--card-rule);
+  border-radius: 9px 2px 9px 9px;
+  background-color: var(--card-panel);
+  background-image:
+    linear-gradient(var(--card-panel-wash), var(--card-panel-wash)),
+    url('./assets/stamp/paper-texture-grey.png');
+  background-position: 0 0, center;
+  background-size: auto, 680px 510px;
+  background-repeat: repeat;
+  background-blend-mode: normal, var(--card-paper-blend);
+}
+.postcard-sheet {
+  width: min(1240px, calc(100vw - 72px));
+  height: min(860px, calc(100dvh - 72px));
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.postcard-visual { grid-column: 1; grid-row: 1 / span 2; }
+.postcard-content {
+  grid-column: 2; grid-row: 2;
+  height: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--card-ink) 22%, transparent) transparent;
+}
+.postcard-identity,
+#postcard-modal[data-atlas-source="classic"] .postcard-identity {
+  flex: 0 0 auto;
+  min-height: 0;
+  border-radius: 9px;
+}
+#postcard-modal:not([data-atlas-source="classic"]) .postcard-identity { min-height: 112px; }
+#postcard-modal[data-atlas-source="classic"] .postcard-traits { margin-top: 2px; }
+.postcard-section,
+.postcard-section[open],
+.postcard-when[open],
+.postcard-about[open],
+.postcard-recordings[open] { flex: 0 0 auto; min-height: 0; }
+.postcard-section::details-content,
+.postcard-section[open]::details-content { flex: 0 0 auto; overflow: visible; }
+.postcard-section-body,
+.postcard-about[open] .postcard-section-body,
+.postcard-when[open] .postcard-section-body,
+.postcard-recordings .postcard-section-body {
+  height: auto;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.postcard-recordings ol { flex: 0 0 auto; overflow: visible; }
+.postcard-about .modal-meta { flex: 0 0 auto; }
+
+/* The name bar is a fixed band: nothing scrolls behind it, and its bottom edge
+   is where the scrolling starts. A cross in its corner closes the card. */
+.postcard-drawer-handle { display: none !important; }
+.postcard-scroll { display: contents; }
+.postcard-title { flex-direction: row; align-items: flex-start; gap: 10px; }
+.postcard-title h2 { flex: 1 1 auto; min-width: 0; }
+.postcard-close {
+  flex: 0 0 auto;
+  width: 36px; height: 36px;
+  margin: -4px -6px -4px 0;
+  display: grid; place-items: center;
+  padding: 0;
+  border: 0; border-radius: 999px;
+  color: var(--card-ink);
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.postcard-close svg { width: 20px; height: 20px; }
+.postcard-close:focus { outline: 0; }
+.postcard-close:focus-visible { outline: 1px solid color-mix(in srgb, var(--card-ink) 34%, transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .postcard-close:hover { background: color-mix(in srgb, var(--card-ink) 8%, transparent); }
+}
+.postcard-close:active { transform: scale(.94); }
+
+@media (max-width: 860px) {
+  .postcard-sheet {
+    width: min(740px, calc(100vw - 20px));
+    height: calc(100dvh - 12px + var(--drawer-bottom-bleed));
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .postcard-title {
+    flex: 0 0 auto;
+    align-items: center;
+    padding: 12px 10px 9px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--card-rule);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .postcard-close { margin: 0; }
+  .postcard-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px) + var(--drawer-bottom-bleed));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .postcard-scroll::-webkit-scrollbar { display: none; }
+  .postcard-visual {
+    flex: 0 0 auto;
+    height: clamp(190px, 40dvh, 350px);
+  }
+  .postcard-bird-frame { border-radius: 9px; }
+  .postcard-content {
+    flex: 0 0 auto;
+    height: auto;
+    overflow: visible;
+  }
+  .postcard-identity { flex: 0 0 auto; min-height: 0; }
+  .postcard-recordings { border-radius: 9px; }
+}
+@media (max-width: 520px) {
+  .postcard-sheet {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 10px + var(--drawer-bottom-bleed));
+  }
+  .postcard-identity { flex: 0 0 auto; min-height: 0; }
+}
+@media (max-width: 860px) and (max-height: 520px) {
+  .postcard-visual { height: clamp(120px, 52dvh, 220px); }
+  .postcard-title { padding-block: 6px 4px; }
+  .postcard-identity { flex: 0 0 auto; min-height: 0; }
+}
+
+/* Sections are plain headed blocks now: always open, nothing to press. */
+.postcard-section summary { cursor: default; pointer-events: none; }
+.postcard-section { min-width: 0; max-width: 100%; }
