@@ -49,6 +49,7 @@ const render = {
   FLY_PROB: 0, COLLAGE_PAD: 1, currentHours: 24, speciesKind: 'bird', educatorScopeGeneration: 0,
   EMPTY_WINDOW_COPY: 'No birds heard',
   window: { __avianFrameCapture: true }, location: { search: '' }, console,
+  performance: { now() { return 0; }, measure() {} },
   setTimeout() { return 0; }, clearTimeout() {},
   LAYOUT: { VERSION: 1, emFor() {}, layout(job) {
     return { tiles: job.tiles.map((t, i) => ({ i, x: unplaced ? -99999 : 30, y: unplaced ? -99999 : 30,

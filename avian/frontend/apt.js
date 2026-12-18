@@ -1857,7 +1857,15 @@
   var layoutWorker = null, layoutWorkerOff = /[?&]layoutworker=0\b/.test(location.search), layoutWorkerErrors = 0;
   var layoutRunning = null, layoutWaiting = null;
   var collagePoseSaved = {};    // view -> { sci: pose }, so a range comes back as it left
-  var collagePerf = window.__collagePerf = { hits: 0, misses: 0, worker: 0, here: 0, stale: 0, same: 0, evicted: 0, last: null };
+  // Counters and the last few renders, for the benchmark and for anyone
+  // wondering in the console what the collage just did.
+  var collagePerf = window.__collagePerf = { hits: 0, misses: 0, worker: 0, here: 0, stale: 0, same: 0, evicted: 0, last: null, log: [] };
+  function collageNote(req, how) {
+    var now = performance.now();
+    collagePerf.log.push({ seq: req.seq, how: how, birds: req.tiles.length, ms: Math.round((now - req.asked) * 10) / 10 });
+    if (collagePerf.log.length > 20) collagePerf.log.shift();
+    try { performance.measure('collage ' + how, { start: req.asked, end: now }); } catch (e) { }
+  }
 
   // For the benchmark: forget every finished layout, here and in the worker,
   // so the next render is a first one.
@@ -1900,6 +1908,7 @@
     layoutCache.clear();
     collagePoseSaved = {};
     liveStatsAt = 0;
+    recentSeen = {};
   }
   // One retry timer, however many callers are waiting on the same thing.
   function collageRetry(animate, ms) {
@@ -2158,7 +2167,7 @@
     if (!W || !H) { collageRetry(animate, document.hidden ? 1000 : 120); return; }
 
     var req = buildCollageJob(items, W, H, ctx + '|' + currentHours);
-    req.seq = seq; req.items = items; req.ctx = ctx; req.animate = animate;
+    req.seq = seq; req.items = items; req.ctx = ctx; req.animate = animate; req.asked = performance.now();
 
     // Already showing exactly this: a poll that changed nothing the layout
     // can see, a resize that ended where it began, the same answer arriving
@@ -2172,6 +2181,7 @@
         return !img || (img.complete && !img.naturalWidth);
       })) {
       collagePerf.same++;
+      collageNote(req, 'unchanged');
       collagePending(false);
       collagePlaced.forEach(function (t) {
         var s = req.tiles[t.i].data;
@@ -2189,6 +2199,7 @@
     if (hit) {
       if (req.tiles.length) { layoutCache.delete(req.key); layoutCache.set(req.key, hit); collagePerf.hits++; }   // most recent last
       commitCollage(req, hit);
+      collageNote(req, req.tiles.length ? 'remembered' : 'nothing to draw');
       return;
     }
     collagePerf.misses++;
@@ -2199,6 +2210,7 @@
       if (layoutCache.size > LAYOUT_CACHE_MAX) { layoutCache.delete(layoutCache.keys().next().value); collagePerf.evicted++; }
       if (req.seq !== collageSeq) { collagePerf.stale++; return; }   // a newer request owns the collage
       commitCollage(req, out);
+      collageNote(req, 'laid out');
     };
     if (layoutWorkerOff || window.__avianFrameCapture || typeof Worker !== 'function') layoutHere(req);
     else layoutInWorker(req);
@@ -6236,6 +6248,12 @@
   // station for the same answers again.
   var liveStatsAt = 0, liveStatsCtx = '';
   var LIVE_STATS_FRESH_MS = 30000;
+  // The last answer for each range, for the quick return above.
+  var recentSeen = {};
+  function noteRecent(hours, data) {
+    if (!data || !Array.isArray(data.species)) return;
+    recentSeen[collageContext() + '|' + hours] = { data: data, at: Date.now() };
+  }
   function noteLiveStats(live) {
     liveStatsAt = live ? Date.now() : 0;
     liveStatsCtx = collageContext();
@@ -6290,6 +6308,16 @@
     var request = educatorScopeRequest();
     var kindAtStart = speciesKind;
     var fetching = scopedFetchJson('recent', { hours: forHours }, request);
+    // A range looked at within the last poll interval is shown again at once
+    // from what the station said then, and corrected if the fresh answer
+    // differs - which is as current as the collage ever is between polls.
+    var snapKey = collageContext() + '|' + forHours, snap = recentSeen[snapKey], early = false;
+    if (animate && !retried && snap && Date.now() - snap.at < LIVE_STATS_FRESH_MS
+      && !request.scopeId && !window.__avianFrameCapture) {
+      early = true;
+      DATA.recent = snap.data;
+      renderWindowDependent(animate);
+    }
     function current() {
       return request.generation === educatorScopeGeneration && kindAtStart === speciesKind
         && forHours === (educatorScopeId() ? 1000000 : currentHours);
@@ -6298,7 +6326,9 @@
       .then(function (j) {
         if (!current()) return; // window or scope changed mid-flight
         if (typeof j.site_name === 'string') applySiteName(j.site_name);
-        DATA.recent = j; renderWindowDependent(animate);
+        DATA.recent = j;
+        noteRecent(forHours, j);
+        renderWindowDependent(early ? false : animate);
       })
       .catch(function (e) {
         console.warn('recent fetch failed', e);
@@ -6337,6 +6367,7 @@
       if (!window.__avianFrameCapture && !transactional && request.generation === educatorScopeGeneration
         && !educatorScopeId() && forHours === currentHours && kindAtStart === speciesKind) {
         DATA.recent = data;
+        if (typeof noteRecent === 'function') noteRecent(forHours, data);
         if (typeof data.site_name === 'string') applySiteName(data.site_name);
         if (!pollUnchanged('collage', animate, [data.species])) renderCollageFromData(animate);
       }
