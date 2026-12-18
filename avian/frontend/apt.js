@@ -1848,6 +1848,7 @@
   var collageSeq = 0;           // newest request; anything older is stale
   var collageShown = null;      // what is committed: { key, ctx, count }
   var collageFirstDone = false; // the opening bloom has played
+  var collageAsked = null;      // the request whose layout is being worked out
   var collageBusyT = null, collageRetryT = null;
   // ?packer=old lays out with the packer this one replaced, to compare them.
   var COLLAGE_PACKER = /[?&]packer=old\b/.test(location.search) ? 'old' : 'new';
@@ -2087,7 +2088,7 @@
         layoutWorker = new Worker(LAYOUT_SRC);
         layoutWorker.onmessage = function (ev) {
           var m = ev.data || {}, done = layoutRunning;
-          if (!done || m.id !== done.seq) return;
+          if (!done || m.id !== done.id) return;
           clearTimeout(done.timer);
           layoutRunning = null;
           var next = layoutWaiting; layoutWaiting = null;
@@ -2113,12 +2114,13 @@
     req.tiles.forEach(function (t) { masks[t.mask.id] = t.mask.rec; });
     req.timer = setTimeout(layoutWorkerDown, 6000);
     try {
-      layoutWorker.postMessage({ type: 'job', id: req.seq, masks: masks, job: req.job });
+      layoutWorker.postMessage({ type: 'job', id: req.id, masks: masks, job: req.job });
     } catch (e) { layoutWorkerDown(); }
   }
   // The layout could not be had at all. Keep what is on screen and stop
   // saying a new one is coming.
   function collageFailed(req) {
+    if (collageAsked === req) collageAsked = null;
     if (req.seq !== collageSeq) return;
     collagePending(false);
   }
@@ -2167,7 +2169,7 @@
     if (!W || !H) { collageRetry(animate, document.hidden ? 1000 : 120); return; }
 
     var req = buildCollageJob(items, W, H, ctx + '|' + currentHours);
-    req.seq = seq; req.items = items; req.ctx = ctx; req.animate = animate; req.asked = performance.now();
+    req.seq = req.id = seq; req.items = items; req.ctx = ctx; req.animate = animate; req.asked = performance.now();
 
     // Already showing exactly this: a poll that changed nothing the layout
     // can see, a resize that ended where it began, the same answer arriving
@@ -2202,7 +2204,17 @@
       collageNote(req, req.tiles.length ? 'remembered' : 'nothing to draw');
       return;
     }
+    // The very layout already being worked out (the same answer arriving a
+    // second time before the first has been drawn): let that one finish for
+    // this request rather than starting it again.
+    if (collageAsked && collageAsked.key === req.key && collageAsked.look === req.look && collageAsked.seq === seq - 1) {
+      collageAsked.seq = seq;
+      collageAsked.items = items; collageAsked.tiles = req.tiles;
+      collageAsked.animate = collageAsked.animate || animate;
+      return;
+    }
     collagePerf.misses++;
+    collageAsked = req;
     preloadCollageImages(req, collageImagePool());
     collagePending(true);
     req.done = function (out) {
@@ -2219,6 +2231,7 @@
   // Build the new collage off the page and swap it in whole: tiles, names,
   // hover pill and hit-test data change together or not at all.
   function commitCollage(req, out) {
+    collageAsked = null;
     collagePending(false);
     collage.setAttribute('data-frame-revision', ++collageRenderRevision);
     var pool = collageImagePool(), pre = req.preloads || {};
