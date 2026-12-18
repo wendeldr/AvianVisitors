@@ -1315,7 +1315,7 @@
       var dim = dims[key];
       var mask = masks[key];
       if (base.length > BUNDLE_SCIENTIFIC_SLUG_MAX || /[\u0000-\u001f\u007f]/.test(base) ||
-        !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(base) || !Array.isArray(dim) || dim.length !== 2 ||
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(base) || !Array.isArray(dim) || dim.length !== 2 ||
         !Number.isSafeInteger(dim[0]) || !Number.isSafeInteger(dim[1]) ||
         dim[0] < 1 || dim[0] > 560 || dim[1] < 1 || dim[1] > 560 ||
         !bundleExactKeys(mask, ['w', 'h', 'bits']) || !Number.isSafeInteger(mask.w) ||
