@@ -4800,3 +4800,9 @@ body.av-local #dd-items  { display: block; }
 /* Sections are plain headed blocks now: always open, nothing to press. */
 .postcard-section summary { cursor: default; pointer-events: none; }
 .postcard-section { min-width: 0; max-width: 100%; }
+
+/* Wide screens: the popout is sized to the window less 72px, so the space
+   around it has to be 36px a side or the grid pushes it off-centre. */
+@media (min-width: 861px) {
+  #postcard-modal { padding: 36px; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+}
