@@ -145,7 +145,7 @@ const context = vm.createContext({
   EVERYDAY: { dims: {}, masks: {} },
   ART_TIMEOUT_MS: 10000,
   artStyle: () => 'woodblock',
-  speciesKind: 'bird',
+  speciesKind: 'bird', currentPlace: '',
   syncArtPick() {},
   DIMS: {},
   MASKS: {},

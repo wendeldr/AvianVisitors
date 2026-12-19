@@ -393,6 +393,9 @@
     if (location.hash === '#birds') return 'bird';
     try { return sessionStorage.getItem(KIND_KEY) === 'other' ? 'other' : 'bird'; } catch (e) { return 'bird'; }
   })();
+  // Which station's birds. '' is the station serving the page, which every
+  // visit opens on; the others are offered once it says it holds them.
+  var currentPlace = '';
   var SOUND_LABELS = {
     'Dog': 1, 'Engine': 1, 'Environmental': 1, 'Fireworks': 1, 'Gun': 1, 'Human non-vocal': 1,
     'Human vocal': 1, 'Human whistle': 1, 'Noise': 1, 'Power tools': 1, 'Siren': 1
@@ -400,12 +403,19 @@
   function birdApiUrl(action, params, scopeId) {
     var url = './avian/api/birdnet-api.php?action=' + encodeURIComponent(action);
     if (speciesKind === 'other' && action !== 'species') url += '&kind=other';
+    url = appendPlace(url, scopeId);
     Object.keys(params || {}).forEach(function (key) {
       var value = params[key];
       if (value === undefined || value === null || value === '') return;
       url += '&' + encodeURIComponent(key) + '=' + encodeURIComponent(value);
     });
     return appendEducatorScope(url, scopeId);
+  }
+  // Listening periods belong to the serving station, so they never carry a place.
+  function appendPlace(url, scopeId) {
+    if (typeof currentPlace === 'undefined' || !currentPlace) return url;
+    if (validEducatorScopeKey(scopeId === undefined ? educatorScopeId() : scopeId)) return url;
+    return url + (url.indexOf('?') === -1 ? '?' : '&') + 'place=' + encodeURIComponent(currentPlace);
   }
   function mediaApiUrl(endpoint, params, scopeId) {
     var url = './avian/api/' + endpoint + '.php';
@@ -414,7 +424,7 @@
       if (value === undefined || value === null || value === '') return;
       url += (url.indexOf('?') === -1 ? '?' : '&') + encodeURIComponent(key) + '=' + encodeURIComponent(value);
     });
-    return appendEducatorScope(url, scopeId);
+    return appendEducatorScope(appendPlace(url, scopeId), scopeId);
   }
   function educatorDetectionId(value) {
     var id = Number(value);
@@ -949,18 +959,66 @@
     refreshArtStyle();
   });
 
-  // Which station to show. Vevay is the only one so far, so All matches it and
-  // Milford says it is not set up. Every visit opens on this station's own.
+  // Which station to show. Every visit opens on the serving station's own.
+  // Until it says otherwise that is Vevay, alone: All matches it and Milford
+  // says it is not set up. The last answer is remembered for the first paint.
+  var PLACES_KEY = 'bird:places:v1';
+  var PLACES = { home: 'vevay', available: ['vevay'] };
+  function validPlaces(value) {
+    return !!value && typeof value.home === 'string' && Array.isArray(value.available)
+      && value.available.indexOf(value.home) !== -1;
+  }
+  try {
+    var savedPlaces = JSON.parse(readLS(PLACES_KEY, '') || 'null');
+    if (validPlaces(savedPlaces)) PLACES = savedPlaces;
+  } catch (e) { }
   var placePick = document.getElementById('placePick');
-  if (placePick) placePick.addEventListener('click', function (ev) {
-    var button = ev.target.closest('button');
-    if (!button) return;
-    placePick.querySelectorAll('button').forEach(function (other) {
-      other.setAttribute('aria-current', other === button ? 'true' : 'false');
+  var placeShown = PLACES.home;
+  function syncPlacePick() {
+    if (!placePick) return;
+    var missing = placeShown !== 'all' && PLACES.available.indexOf(placeShown) === -1;
+    placePick.querySelectorAll('button').forEach(function (button) {
+      button.setAttribute('aria-current', button.dataset.place === placeShown ? 'true' : 'false');
+      if (missing && button.dataset.place === placeShown) {
+        document.querySelector('.place-note').textContent = button.textContent + ' isn\u2019t set up yet';
+      }
     });
     syncPill(placePick);
-    document.body.classList.toggle('place-missing', button.dataset.place === 'milford');
+    document.body.classList.toggle('place-missing', missing);
+  }
+  function applyPlaces(value) {
+    if (!validPlaces(value) || JSON.stringify(value) === JSON.stringify(PLACES)) return;
+    if (placeShown === PLACES.home) placeShown = value.home;
+    PLACES = { home: value.home, available: value.available };
+    writeLS(PLACES_KEY, JSON.stringify(PLACES));
+    syncPlacePick();
+  }
+  function setPlace(place) {
+    if (place === placeShown) return;
+    placeShown = place;
+    syncPlacePick();
+    var next = place === PLACES.home || (place === 'all' && PLACES.available.length < 2)
+      || (place !== 'all' && PLACES.available.indexOf(place) === -1) ? '' : place;
+    if (next === currentPlace) return;
+    currentPlace = next;
+    if (activePostcardSci) {
+      try { closePostcard(); } catch (e) { }
+    }
+    stopAtlasCardAudio();
+    stopModalAudio();
+    // Nothing fetched for the station being left is shown for the next one.
+    statsContextSeq += 1;
+    hourlyDate = null;
+    Object.keys(DATA).forEach(function (key) { DATA[key] = null; });
+    SPECIES_CACHE = {};
+    pollDrawn = {};
+    refreshAll(true);
+  }
+  if (placePick) placePick.addEventListener('click', function (ev) {
+    var button = ev.target.closest('button');
+    if (button) setPlace(button.dataset.place);
   });
+  syncPlacePick();
 
   // Remember the last confirmed illustration pose independently for each
   // species. Keep a validated in-memory copy so the preference still works
@@ -1880,7 +1938,7 @@
   // Whose birds these are. A collage drawn for one of these is never left on
   // screen while the next one's is prepared.
   function collageContext() {
-    return speciesKind + '|' + educatorScopeId() + '|' + educatorScopeGeneration;
+    return speciesKind + '|' + currentPlace + '|' + educatorScopeId() + '|' + educatorScopeGeneration;
   }
   function collagePending(on) {
     clearTimeout(collageBusyT);
@@ -6319,7 +6377,7 @@
     // never reverts to a different window.
     var forHours = educatorScopeId() ? 1000000 : currentHours;
     var request = educatorScopeRequest();
-    var kindAtStart = speciesKind;
+    var kindAtStart = speciesKind, placeAtStart = currentPlace;
     var fetching = scopedFetchJson('recent', { hours: forHours }, request);
     // A range looked at within the last poll interval is shown again at once
     // from what the station said then, and corrected if the fresh answer
@@ -6332,7 +6390,7 @@
       renderWindowDependent(animate);
     }
     function current() {
-      return request.generation === educatorScopeGeneration && kindAtStart === speciesKind
+      return request.generation === educatorScopeGeneration && kindAtStart === speciesKind && placeAtStart === currentPlace
         && forHours === (educatorScopeId() ? 1000000 : currentHours);
     }
     var done = fetching
@@ -6371,17 +6429,18 @@
     var liveStats = hourlyDate === null || !!educatorScopeId();
     var transactional = educatorDataLoading || !!request.scopeId;
     var calendarNeeded = !DATA.calendar;
-    var kindAtStart = speciesKind;
+    var kindAtStart = speciesKind, placeAtStart = currentPlace;
     function tolerate(fetching) {
       return transactional ? fetching : fetching.catch(function () { return null; });
     }
     var recent = scopedFetchJson('recent', { hours: forHours }, request).then(function (data) {
       if (!data || !Array.isArray(data.species)) throw new Error('invalid recent detections');
       if (!window.__avianFrameCapture && !transactional && request.generation === educatorScopeGeneration
-        && !educatorScopeId() && forHours === currentHours && kindAtStart === speciesKind) {
+        && !educatorScopeId() && forHours === currentHours && kindAtStart === speciesKind && placeAtStart === currentPlace) {
         DATA.recent = data;
         if (typeof noteRecent === 'function') noteRecent(forHours, data);
         if (typeof data.site_name === 'string') applySiteName(data.site_name);
+        if (typeof applyPlaces === 'function') applyPlaces(data.places);
         if (!pollUnchanged('collage', animate, [data.species])) renderCollageFromData(animate);
       }
       return data;
@@ -6396,7 +6455,7 @@
       liveStats ? tolerate(scopedFetchJson('hourly', {}, request)) : Promise.resolve(null),
       calendarNeeded ? tolerate(scopedFetchJson('calendar', {}, request)) : Promise.resolve(null),
     ]).then(function (parts) {
-      if (kindAtStart !== speciesKind) return; // switched Birds/Other mid-flight
+      if (kindAtStart !== speciesKind || placeAtStart !== currentPlace) return; // switched Birds/Other or station mid-flight
       if (!educatorBatchIsCurrent(parts, request)) {
         if (request.generation === educatorScopeGeneration) setTimeout(function () { refreshAll(animate); }, 0);
         return;
@@ -10243,6 +10302,7 @@
     // Species detail (lifelist row + every detection).
     var speciesScope = renderedScopeId;
     var speciesCacheKey = (speciesScope || 'station') + '|' + sci;
+    var placeAtOpen = currentPlace;
     // A postcard must be bound to the exact dataset that rendered its card,
     // even when that dataset came from the server's automatic current capture.
     var speciesRequest = {
@@ -10260,7 +10320,7 @@
       ? Promise.resolve(SPECIES_CACHE[speciesCacheKey])
       : scopedFetchJson('species', { sci: sci }, speciesRequest).then(function (j) {
         if (speciesRequest.generation !== educatorScopeGeneration) throw new Error('stale educator scope');
-        if (cacheSpecies) SPECIES_CACHE[speciesCacheKey] = j;
+        if (cacheSpecies && placeAtOpen === currentPlace) SPECIES_CACHE[speciesCacheKey] = j;
         return j;
       });
     loadSpecies.then(function (j) {

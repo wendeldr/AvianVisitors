@@ -46,7 +46,7 @@ const render = {
   DATA: { recent: { species: [bird], frame_capture_id: 3 } },
   tablesReady: true, labelFontReady: true, collagePose: {}, labelEmEpoch: 1,
   DIMS: { 'corvus-brachyrhynchos': [100, 100] },
-  FLY_PROB: 0, COLLAGE_PAD: 1, currentHours: 24, speciesKind: 'bird', educatorScopeGeneration: 0,
+  FLY_PROB: 0, COLLAGE_PAD: 1, currentHours: 24, speciesKind: 'bird', currentPlace: '', educatorScopeGeneration: 0,
   EMPTY_WINDOW_COPY: 'No birds heard',
   window: { __avianFrameCapture: true }, location: { search: '' }, console,
   performance: { now() { return 0; }, measure() {} },

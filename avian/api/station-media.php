@@ -3,11 +3,11 @@ declare(strict_types=1);
 
 // The latest playable clip must still have a detection. Its files may
 // outlive that detection after a correction, or disappear first on rotation.
-function station_latest_media(string $root, string $sci, string $common, bool $spectrogram): ?string {
+function station_latest_media(string $root, string $sci, string $common, bool $spectrogram, ?string $database = null): ?string {
     if (!is_dir($root)) return null;
     $wanted = educator_scope_dir_key($common);
     try {
-        $db = new SQLite3(educator_birds_db_path(), SQLITE3_OPEN_READONLY);
+        $db = new SQLite3($database ?? educator_birds_db_path(), SQLITE3_OPEN_READONLY);
         $db->enableExceptions(true);
         $db->busyTimeout(2000);
         $query = $db->prepare('SELECT File_Name FROM detections WHERE Date=:date AND Sci_Name=:sci '

@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy detections and clips from the %i bird station
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=dan
+ExecStart=/usr/bin/python3 /home/dan/BirdNET-Pi/avian/scripts/station_mirror.py pull %i
+TimeoutStartSec=30min
+Nice=10

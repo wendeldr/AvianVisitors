@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/educator-scope.php';
 require_once __DIR__ . '/admin-auth.php';
+require_once __DIR__ . '/stations.php';
 
 $educatorSavedRequest = educator_saved_scope_requested($_GET);
 $educatorPublicCapability = $educatorSavedRequest;
@@ -70,7 +71,12 @@ if ($sci !== '' && !preg_match('/^[A-Za-z]{2,40}(?:[ ][a-z]{2,40}){1,3}$/', $sci
     exit;
 }
 
-$BY_DATE = dirname(__DIR__, 3) . '/BirdSongs/Extracted/By_Date';
+$places = avian_place_sources($_GET);
+if ($places === null) {
+    http_response_code(404);
+    echo 'unknown place';
+    exit;
+}
 
 // ---- Direct-by-file lookup ----
 // Used by the atlas detail modal to play any past recording.
@@ -98,31 +104,35 @@ if ($file !== '') {
     // Try a couple of strategies: explicit species_dir param, dir from file
     // prefix, then a broader recursive search as fallback.
     $candidates = [];
-    if ($date) {
-        // Look in that specific date dir across every species subdir.
-        $dayDir = "$BY_DATE/$date";
-        if (is_dir($dayDir)) {
-            foreach (scandir($dayDir) as $sub) {
-                if ($sub[0] === '.') continue;
-                $p = "$dayDir/$sub/$file";
-                if (is_file($p)) { $candidates[] = $p; break; }
-            }
-        }
-    }
-    if (!$candidates) {
-        // Fall back to scanning every date dir (slower).
-        if (is_dir($BY_DATE)) {
-            foreach (scandir($BY_DATE) as $d) {
-                if ($d[0] === '.') continue;
-                $dayDir = "$BY_DATE/$d";
-                if (!is_dir($dayDir)) continue;
+    foreach ($places as $source) {
+        $BY_DATE = $source['by_date'];
+        if ($date) {
+            // Look in that specific date dir across every species subdir.
+            $dayDir = "$BY_DATE/$date";
+            if (is_dir($dayDir)) {
                 foreach (scandir($dayDir) as $sub) {
                     if ($sub[0] === '.') continue;
                     $p = "$dayDir/$sub/$file";
-                    if (is_file($p)) { $candidates[] = $p; break 2; }
+                    if (is_file($p)) { $candidates[] = $p; break; }
                 }
             }
         }
+        if (!$candidates) {
+            // Fall back to scanning every date dir (slower).
+            if (is_dir($BY_DATE)) {
+                foreach (scandir($BY_DATE) as $d) {
+                    if ($d[0] === '.') continue;
+                    $dayDir = "$BY_DATE/$d";
+                    if (!is_dir($dayDir)) continue;
+                    foreach (scandir($dayDir) as $sub) {
+                        if ($sub[0] === '.') continue;
+                        $p = "$dayDir/$sub/$file";
+                        if (is_file($p)) { $candidates[] = $p; break 2; }
+                    }
+                }
+            }
+        }
+        if ($candidates) break;
     }
     if (!$candidates || filesize($candidates[0]) < 64) {
         http_response_code(404);
@@ -205,7 +215,10 @@ if ($common === null) {
 //   Walk By_Date/* newest-first; inside each date dir, look for a
 //   subdirectory named exactly $common, return the newest .mp3 inside.
 require_once __DIR__ . '/station-media.php';
-$path = station_latest_media($BY_DATE, $sci, $common, false);
+$path = avian_newest_clip(array_map(
+    fn(array $source): ?string => station_latest_media($source['by_date'], $sci, $common, false, $source['db']),
+    $places
+));
 if ($path === null || !is_file($path) || filesize($path) < 64) {
     http_response_code(404);
     echo 'no recording for ' . htmlspecialchars($sci);

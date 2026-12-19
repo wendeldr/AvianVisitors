@@ -16,6 +16,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/educator-scope.php';
 require_once __DIR__ . '/admin-auth.php';
+require_once __DIR__ . '/stations.php';
 
 $educatorSavedRequest = educator_saved_scope_requested($_GET);
 $educatorPublicCapability = $educatorSavedRequest;
@@ -69,7 +70,12 @@ if ($sci !== '' && !preg_match('/^[A-Za-z]{2,40}(?:[ ][a-z]{2,40}){1,3}$/', $sci
     exit;
 }
 
-$BY_DATE = dirname(__DIR__, 3) . '/BirdSongs/Extracted/By_Date';
+$places = avian_place_sources($_GET);
+if ($places === null) {
+    http_response_code(404);
+    echo 'unknown place';
+    exit;
+}
 
 // ---- Direct-by-file lookup ----
 // BirdNET-Pi writes <base>.mp3 and <base>.png next to each other under
@@ -99,29 +105,33 @@ if ($file !== '') {
     $date = null;
     if (preg_match('/(\d{4}-\d{2}-\d{2})/', $png, $m)) $date = $m[1];
     $candidates = [];
-    if ($date) {
-        $dayDir = "$BY_DATE/$date";
-        if (is_dir($dayDir)) {
-            foreach (scandir($dayDir) as $sub) {
-                if ($sub[0] === '.') continue;
-                $p = "$dayDir/$sub/$png";
-                if (is_file($p)) { $candidates[] = $p; break; }
-            }
-        }
-    }
-    if (!$candidates) {
-        if (is_dir($BY_DATE)) {
-            foreach (scandir($BY_DATE) as $d) {
-                if ($d[0] === '.') continue;
-                $dayDir = "$BY_DATE/$d";
-                if (!is_dir($dayDir)) continue;
+    foreach ($places as $source) {
+        $BY_DATE = $source['by_date'];
+        if ($date) {
+            $dayDir = "$BY_DATE/$date";
+            if (is_dir($dayDir)) {
                 foreach (scandir($dayDir) as $sub) {
                     if ($sub[0] === '.') continue;
                     $p = "$dayDir/$sub/$png";
-                    if (is_file($p)) { $candidates[] = $p; break 2; }
+                    if (is_file($p)) { $candidates[] = $p; break; }
                 }
             }
         }
+        if (!$candidates) {
+            if (is_dir($BY_DATE)) {
+                foreach (scandir($BY_DATE) as $d) {
+                    if ($d[0] === '.') continue;
+                    $dayDir = "$BY_DATE/$d";
+                    if (!is_dir($dayDir)) continue;
+                    foreach (scandir($dayDir) as $sub) {
+                        if ($sub[0] === '.') continue;
+                        $p = "$dayDir/$sub/$png";
+                        if (is_file($p)) { $candidates[] = $p; break 2; }
+                    }
+                }
+            }
+        }
+        if ($candidates) break;
     }
     if (!$candidates || filesize($candidates[0]) < 64) {
         http_response_code(404);
@@ -192,7 +202,10 @@ function resolve_common(string $sci): ?string {
 $common = resolve_common($sci) ?? str_replace(' ', '_', $sci);
 
 require_once __DIR__ . '/station-media.php';
-$path = station_latest_media($BY_DATE, $sci, $common, true);
+$path = avian_newest_clip(array_map(
+    fn(array $source): ?string => station_latest_media($source['by_date'], $sci, $common, true, $source['db']),
+    $places
+));
 if ($path === null || !is_file($path) || filesize($path) < 64) {
     http_response_code(404);
     echo 'no spectrogram for ' . htmlspecialchars($sci);

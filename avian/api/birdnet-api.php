@@ -13,6 +13,9 @@
 //   firstseen   - every species' earliest detection
 //   calendar    - detection totals by calendar date
 //
+// Where stations.json lists other stations, &place=<name>|all picks whose
+// detections to read; without it, this station's own (see stations.php).
+//
 // Default LAN deploy ships without auth. If you've exposed the Pi via
 // Cloudflare or a tunnel, add a Caddy `basic_auth` matcher around the
 // /avian/api/* path - see avian/forwarding/.
@@ -26,6 +29,7 @@ header('Cross-Origin-Resource-Policy: same-origin');
 require_once __DIR__ . '/educator-scope.php';
 require_once __DIR__ . '/admin-auth.php';
 require_once __DIR__ . '/detection-correction.php';
+require_once __DIR__ . '/stations.php';
 
 // PHP resolves __DIR__ through symlinks to the realpath. This script
 // lives at $HOME/BirdNET-Pi/avian/api/birdnet-api.php (served via the
@@ -136,7 +140,7 @@ function nonBirdNames(): array {
 // Narrow the temp `detections` view/table (made by
 // educator_scope_detection_table) to birds or to non-birds, so every query
 // below sees only that kind.
-function applySpeciesKind(SQLite3 $db, string $kind): void {
+function applySpeciesKind(SQLite3 $db, string $kind, array $sources = []): void {
     $db->exec('CREATE TEMP TABLE IF NOT EXISTS avian_nonbird(sci TEXT PRIMARY KEY)');
     $db->exec('DELETE FROM temp.avian_nonbird');
     $insert = $db->prepare('INSERT OR IGNORE INTO temp.avian_nonbird(sci) VALUES (:s)');
@@ -149,7 +153,7 @@ function applySpeciesKind(SQLite3 $db, string $kind): void {
     $type = $db->querySingle("SELECT type FROM sqlite_temp_master WHERE name='detections' LIMIT 1");
     if ($type === 'view') {
         $db->exec('DROP VIEW temp.detections');
-        $db->exec('CREATE TEMP VIEW detections AS SELECT d.rowid AS detection_id,d.* FROM main.detections d '
+        $db->exec('CREATE TEMP VIEW detections AS SELECT d.* FROM ' . avian_place_rows_sql($sources) . ' d '
             . "WHERE d.Sci_Name $test (SELECT sci FROM temp.avian_nonbird)");
     } elseif ($type === 'table') {
         $keep = $kind === 'other' ? 'NOT IN' : 'IN';
@@ -216,6 +220,16 @@ $action = $_GET['action'] ?? 'stats';
 $speciesKind = (($_GET['kind'] ?? '') === 'other') ? 'other' : 'bird';
 $educatorScopeProbe = is_string($action) && $action === 'scope-probe';
 
+$places = avian_place_sources($_GET);
+if ($places === null) {
+    http_response_code(404);
+    header('Cache-Control: no-store');
+    echo json_encode(['error' => 'unknown place', 'educator_scope' => null]);
+    exit;
+}
+$DB_PATH = $places[0]['db'];
+$ownStationOnly = count($places) === 1 && $places[0]['home'];
+
 $db = null;
 try {
     if ($educatorScopeProbe) {
@@ -233,7 +247,7 @@ try {
             throw new EducatorScopeError('educator scope probe is invalid', 400);
         }
     }
-    $educatorScope = educator_resolve_scope($_GET);
+    $educatorScope = educator_resolve_scope($_GET, $ownStationOnly);
 } catch (EducatorScopeError $error) {
     [$scopeStatus, $scopeMessage] = educator_public_scope_error(
         $error,
@@ -265,10 +279,11 @@ if (!file_exists($DB_PATH)) {
 
 try {
     // Must outlive the SQLite transaction (see detection-correction.php).
-    $correctionStream = $action === 'species' && !$educatorSavedRequest ? @fopen($DB_PATH, 'rb') : false;
+    $correctionStream = $action === 'species' && $ownStationOnly && !$educatorSavedRequest ? @fopen($DB_PATH, 'rb') : false;
     $correctionIdentity = $correctionStream ? fstat($correctionStream) : false;
     $db = new SQLite3($DB_PATH, SQLITE3_OPEN_READONLY);
     $db->busyTimeout(2000);
+    avian_place_attach($db, $places);
     $db->exec('BEGIN');
     $educatorProbePayload = $educatorScopeProbe
         ? educator_scope_probe($db, $educatorScope)
@@ -276,7 +291,12 @@ try {
     if (!$educatorScopeProbe) {
         educator_scope_detection_table($db, $educatorScope);
         // One species is looked up by name whatever its kind.
-        if ($action !== 'species') applySpeciesKind($db, $speciesKind);
+        if ($action !== 'species') {
+            applySpeciesKind($db, $speciesKind, $places);
+        } elseif (count($places) > 1) {
+            $db->exec('DROP VIEW temp.detections');
+            $db->exec('CREATE TEMP VIEW detections AS SELECT * FROM ' . avian_place_rows_sql($places));
+        }
     }
 } catch (Throwable $e) {
     if ($db instanceof SQLite3) {
@@ -482,7 +502,8 @@ switch ($action) {
             'reset_at_midnight' => $window['reset_at_midnight'],
             'midnight_clamped' => $window['midnight_clamped'],
             'window_start' => $window['window_start'],
-            'species' => $rs, 'site_name' => publicSiteName($CONF_PATH), 'as_of' => date('c')
+            'species' => $rs, 'site_name' => publicSiteName($CONF_PATH),
+            'places' => avian_places_public(), 'as_of' => date('c')
         ]);
         break;
     }
@@ -511,14 +532,14 @@ switch ($action) {
         // Mark each detection whose clip is gone so the Recordings list can
         // skip rows that would not play.
         if ($educatorScope === null && $detections) {
-            $byDate = dirname(__DIR__, 3) . '/BirdSongs/Extracted/By_Date';
             $clips = [];
             foreach ($detections as &$detection) {
                 $day = (string)$detection['d'];
                 if (!isset($clips[$day])) {
                     $clips[$day] = [];
-                    $dayDir = $byDate . '/' . $day;
-                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) && is_dir($dayDir)) {
+                    foreach ($places as $source) {
+                        $dayDir = $source['by_date'] . '/' . $day;
+                        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) || !is_dir($dayDir)) continue;
                         foreach (scandir($dayDir) ?: [] as $sub) {
                             if ($sub === '' || $sub[0] === '.' || !is_dir("$dayDir/$sub")) continue;
                             foreach (scandir("$dayDir/$sub") ?: [] as $name) $clips[$day][$name] = true;
@@ -540,7 +561,7 @@ switch ($action) {
             'summary' => $summary,
             'detections' => $detections,
             'page' => ['limit' => $limit, 'offset' => $offset, 'returned' => count($detections)],
-            'sun' => $educatorScope === null && $offset === 0 ? stationSunTimes($db, $CONF_PATH) : null,
+            'sun' => $educatorScope === null && $offset === 0 ? stationSunTimes($db, $places[0]['conf']) : null,
         ]);
         break;
     }

@@ -64,7 +64,7 @@ function harness(poses, included = false) {
     POSTCARD_IMAGE_REQUEST: 0, POSTCARD_CONTENT_REQUEST: 0, POSTCARD_POSE_CACHE: {},
     SKETCH_VERSION: 'r12', tablesReady: true, justGenerated: {},
     activePostcardEducatorScope: '', educatorScopeGeneration: 0, adminAccessState: 'locked',
-    SPECIES_CACHE: {}, WIKI_CACHE: {},
+    SPECIES_CACHE: {}, WIKI_CACHE: {}, currentPlace: '',
     document: { createElement: element, getElementById: get, querySelector() { return null; } },
     Image: class {
       set src(value) {
