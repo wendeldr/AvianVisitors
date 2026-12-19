@@ -188,3 +188,14 @@ def test_clips_come_from_the_picked_station(site):
             assert status == 200 and clip.startswith(owner)
             assert site('spectrogram', file=row['file'], place=place)[0] == 200
         assert site('recording', sci=CARDINAL[0], place=place)[1].startswith(owners[0])
+
+
+def test_usual_times_count_days_per_slot_from_recent_months(vevay, site, tmp_path):
+    site.enable()
+    day = lambda ago: time.strftime('%Y-%m-%d', time.localtime(time.time() - ago * 86400))
+    for ago, clock in ((1, '07:01:00'), (1, '07:02:00'), (1, '07:16:00'), (2, '07:01:00'), (200, '15:00:00')):
+        add(vevay, WREN, clock, clip=False, date=day(ago))
+    sync(vevay, tmp_path / 'stations/vevay')
+    usual = json.loads(site('birdnet-api', action='species', sci=WREN[0], place='vevay')[1])['usual']
+    assert usual['days'] == 3
+    assert {slot: n for slot, n in enumerate(usual['slots']) if n} == {0: 1, 84: 2, 87: 1}

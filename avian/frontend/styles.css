@@ -269,6 +269,39 @@
     .static-head { padding-top: 138px; }
   }
 
+  /* Atlas sort choices live in the title bar, so birds scroll below them and
+     never behind. Beside the title where there is room, else under it. */
+  .static-head { display: grid; align-items: center; }
+  .static-head h1 { grid-area: 1 / 1; }
+  .atlas-order {
+    grid-area: 1 / 1; justify-self: end;
+    display: none; align-items: center;
+    margin: -12px 0;
+    color: var(--ink-soft);
+    font: 11px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .04em;
+    white-space: nowrap;
+  }
+  .static-head[data-view="2"] .atlas-order { display: flex; }
+  .atlas-order button {
+    padding: 10px 8px; border: 0; border-radius: 6px;
+    background: transparent; color: inherit; font: inherit; letter-spacing: inherit;
+    cursor: pointer; transition: color 200ms ease;
+  }
+  .atlas-order button + button { position: relative; margin-left: 4px; }
+  .atlas-order button + button::before { content: "\00b7"; position: absolute; left: -5px; color: var(--ink-soft); }
+  .atlas-order button:hover, .atlas-order button[aria-current="true"] { color: var(--ink); }
+  .atlas-order button[aria-current="true"] {
+    font-weight: 700; text-decoration: underline; text-underline-offset: 4px;
+  }
+  .atlas-order button:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; }
+  @media (max-width: 1100px) {
+    .atlas-order { grid-area: 2 / 1; justify-self: center; margin: 4px 0 -12px; }
+  }
+  @media (max-width: 360px) {
+    .atlas-order { font-size: 10px; }
+    .atlas-order button { padding-inline: 6px; }
+  }
+
   /* ============ Bottom slider - recessed track, raised active pill ============ */
   .slider {
     position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
@@ -573,7 +606,7 @@
   }
   .lock-err { color: var(--accent); }
   .menu-footer {
-    display: flex; align-items: center; gap: 12px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
     margin: 14px 4px 0;
   }
   .menu-lock {
@@ -584,6 +617,10 @@
     letter-spacing: 0.06em; text-transform: lowercase;
   }
   .menu-lock[hidden] { display: none; }
+  .menu-hide { color: var(--ink-soft); }
+  .menu-hide:hover { background: color-mix(in srgb, var(--ink-soft) 10%, transparent); }
+  .menu-hide:focus-visible { outline-color: var(--ink-soft); }
+  .menu-hide + .menu-lock { margin-left: 0; }
   .menu-lock:hover { background: color-mix(in srgb, var(--danger) 8%, transparent); }
   .menu-lock:focus-visible {
     outline: 2px solid var(--danger);
@@ -1631,18 +1668,6 @@
      Field-guide grid: one card per species, each card holds the cutout,
      names, window/all-time detection counts, and small action chips for
      audio playback, Wikipedia, and eBird. */
-  .atlas-controls {
-    /* The bar is transparent and floats (z-index) over the scrolling cards;
-       only the pill is opaque. Cards scroll behind it and clip at the top of
-       the view, under the title, as they did before it was pinned. */
-    position: sticky; top: 0; z-index: 10;
-    max-width: 1280px; margin: 0 auto 18px;
-    display: flex; justify-content: flex-end; align-items: center;
-    pointer-events: none;
-  }
-.stage.is-compact .atlas-controls {
-  top: 4px;
-}
 
 /* ---- Atlas postcard ---------------------------------------------------
    A compact field-guide postcard. Texture stays beneath the interface so
@@ -1924,29 +1949,6 @@ body.postcard-open { overflow: hidden; }
   letter-spacing: -.045em;
   text-wrap: balance;
 }
-.postcard-stats {
-  width: 100%;
-  display: flex; align-items: baseline; justify-content: space-between; gap: 7px;
-  margin-top: auto;
-  padding: 8px 0 0;
-  overflow: hidden;
-  color: var(--card-muted);
-  font: 500 9.5px/1.2 "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  letter-spacing: .01em;
-  white-space: nowrap;
-}
-.postcard-stats > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.postcard-stats b {
-  color: var(--card-ink);
-  font: inherit;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 .postcard-stamp-slot {
   position: relative;
   width: 100%; min-height: 0;
@@ -2523,7 +2525,6 @@ body.postcard-open { overflow: hidden; }
   .postcard-content { padding: 0; }
   .postcard-identity { min-height: 142px; flex-basis:142px; grid-template-columns: minmax(0, 1fr) 112px; gap: 9px; }
   .postcard-heading h2 { font-size: clamp(24px, 7vw, 32px); }
-  .postcard-stats { margin-top: auto; padding-top: 8px; gap: 5px; font-size: 8px; }
   .postcard-stamp-slot { min-height: 0; }
   .postcard-section summary { min-height: 46px; padding: 0 13px; gap: 8px; }
   .postcard-section summary > span { font-size: 18px; }
@@ -2584,7 +2585,6 @@ body.postcard-open { overflow: hidden; }
   .postcard-backdrop, .postcard-sheet, .postcard-section summary > i::after,
   .postcard-recordings .rec-spectro { transition-duration: 1ms !important; }
 }
-  .atlas-sort { pointer-events: auto; }
   .atlas-sort {
     display: inline-flex; padding: 3px; position: relative;
     background: var(--paper-2); border-radius: 999px;
@@ -4241,15 +4241,19 @@ body.av-local #dd-items  { display: block; }
 .admin-settings input.secret:focus-visible {
   box-shadow: var(--recess), 0 0 0 2px var(--ink-soft);
 }
+.admin-settings input.settings-number { text-align: center; }
+.admin-settings input.settings-number,
 .admin-settings input.settings-text {
   background: var(--paper-2); border: 0; border-radius: 8px;
   outline: 0; box-shadow: var(--recess); color: var(--ink);
   font: 11px ui-monospace, "SF Mono", Menlo, monospace;
   padding: 9px 12px; width: min(300px, 46vw); box-sizing: border-box;
 }
+.admin-settings input.settings-number:focus-visible,
 .admin-settings input.settings-text:focus-visible {
   box-shadow: var(--recess), 0 0 0 2px var(--ink-soft);
 }
+.admin-settings input.settings-number { width: 72px; }
 .station-coords {
   font: 11px ui-monospace, "SF Mono", Menlo, monospace;
   color: var(--ink-soft); letter-spacing: 0.06em;
@@ -4556,7 +4560,8 @@ body.av-local #dd-items  { display: block; }
   min-height: 0;
   border-radius: 9px;
 }
-#postcard-modal[data-atlas-source="classic"] .postcard-stats { margin-top: 12px; padding-top: 0; }
+/* No icons for this bird: leave out the empty block. */
+#postcard-modal[data-atlas-source="classic"] .postcard-identity:has(.postcard-traits[hidden]) { display: none; }
 #postcard-modal:not([data-atlas-source="classic"]) .postcard-traits,
 .postcard-traits[hidden] { display: none; }
 .postcard-traits {
@@ -4625,8 +4630,33 @@ body.av-local #dd-items  { display: block; }
 .postcard-when .postcard-section-body { padding: 0 14px 12px; }
 .postcard-when .when-line {
   margin: 0 0 8px;
+  text-align: center;
   color: var(--card-ink);
   font: 400 13.5px/1.35 ui-serif, "Iowan Old Style", Georgia, serif;
+}
+.postcard-when .when-line:empty { display: none; }
+/* Three figures, styled like the icon block above. */
+.postcard-when .when-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--card-rule);
+  text-align: center;
+}
+.postcard-when .when-totals b {
+  display: block;
+  color: var(--card-ink);
+  font: 600 18px/1.15 ui-serif, "Iowan Old Style", Georgia, serif;
+  font-variant-numeric: tabular-nums;
+}
+.postcard-when .when-totals small {
+  display: block;
+  margin-top: 3px;
+  color: var(--card-muted);
+  font: 500 8.5px/1.2 "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: -.01em;
 }
 .postcard-when .when-grid {
   display: grid;
@@ -4654,6 +4684,25 @@ body.av-local #dd-items  { display: block; }
   border-radius: 1px;
   background: var(--card-ink);
 }
+/* Same side margins as the axis, so each hour sits above its place in the rows. */
+.postcard-when .when-usual {
+  display: flex;
+  align-items: flex-end;
+  height: 44px;
+  margin: 0 31px 0 51px;
+  border-bottom: 1px solid var(--card-rule);
+}
+.postcard-when .when-usual i {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0 solid transparent;
+  border-width: 0 .5px;
+  background-clip: padding-box;
+  border-radius: 1px 1px 0 0;
+  background-color: var(--card-ink);
+}
+.postcard-when .when-usual.is-fine i { border-width: 0; border-radius: 0; }
+.postcard-when .when-usual + .when-axis { margin-bottom: 6px; }
 .postcard-when .when-axis {
   position: relative;
   height: 11px;

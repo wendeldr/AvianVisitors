@@ -654,6 +654,9 @@ assert.equal(doubleSubmit.tokenInput.readOnly, false,
 assert.equal(doubleSubmit.stationLink.focused, true,
   'an Enter submission moves focus from the removed editor to its visible station action');
 
+assert.match(html, /<div class="menu-footer">[\s\S]*id="menuHide">hide menu<[\s\S]*id="adminLock"/);
+assert.match(apt, /getElementById\('menuHide'\)[\s\S]{0,80}writeLS\(MENU_KEY, 'off'\);\s*syncMenuAccess\(\);\s*closeDd\(\);/,
+  'hide menu remembers the choice and closes the menu');
 assert.match(html, /<div class="menu-footer">[\s\S]*id="adminLock" hidden[\s\S]*<\/div>/,
   'the lock action lives in the static footer and starts hidden');
 assert.match(css, /\.menu-lock\s*\{[\s\S]*color:\s*var\(--danger\)/,

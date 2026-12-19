@@ -185,6 +185,8 @@
     currentView = i;
     if (options.persist !== false) writeLS(VIEW_STORAGE_KEY, String(i));
     views.style.transform = 'translateX(-' + (i * 100) + '%)';
+    // The atlas's sort choices share the title bar and show only there.
+    if (staticHead && staticHead.setAttribute) staticHead.setAttribute('data-view', String(i));
     btns.forEach(function (b, j) { b.setAttribute('aria-current', j === i ? 'true' : 'false'); });
     syncPill(slider);
     setTitleForView(i);
@@ -1189,7 +1191,7 @@
   });
 
   // Initial pill placement (after layout settles) + on resize.
-  // Atlas sort segmented control - same pill-on-recess pattern.
+  // Atlas sort choices, beside the title.
   var atlasSortEl = document.getElementById('atlasSort');
   var atlasSortBtns = atlasSortEl ? [].slice.call(atlasSortEl.querySelectorAll('button')) : [];
   window.__atlasSort = readLS('bird:atlasSort', 'life');
@@ -1201,7 +1203,6 @@
       atlasSortBtns.forEach(function (x) { x.setAttribute('aria-current', x === b ? 'true' : 'false'); });
       window.__atlasSort = b.dataset.sort;
       writeLS('bird:atlasSort', window.__atlasSort);
-      syncPill(atlasSortEl);
       // Keep existing issues on the sheet and let the FLIP pass carry them
       // into their new places. The row cascade belongs only to the Atlas's
       // first reveal, not to direct sort/filter changes.
@@ -1214,13 +1215,11 @@
   wireToggleAdvance(winPick);
   wireToggleAdvance(artPick);
   wireToggleAdvance(placePick);
-  wireToggleAdvance(atlasSortEl);
   wireToggleAdvance(document.getElementById('modalPoseToggle'));
   function syncAllPills() {
     syncPill(slider); syncPill(winPick);
     syncArtPick();
     if (placePick) syncPill(placePick);
-    if (atlasSortEl) syncPill(atlasSortEl);
     var cp = document.getElementById('chartPick');
     if (cp) syncPill(cp);
   }
@@ -6858,7 +6857,8 @@
 
   // ---- Menu visibility ----
   // Visitors never see the station menu. Opening the site once with #menu
-  // shows it on that device from then on; #menu=off hides it again.
+  // shows it on that device from then on; #menu=off, or "hide menu" inside
+  // it, hides it again.
   var MENU_KEY = 'bird:menu:v1';
   function syncMenuAccess() {
     var asked = location.hash === '#menu' ? 'on' : (location.hash === '#menu=off' ? 'off' : '');
@@ -6884,6 +6884,11 @@
   var lockHint = document.getElementById('lockHint');
   var lockTransport = document.getElementById('lockTransport');
   var adminLock = document.getElementById('adminLock');
+  document.getElementById('menuHide').addEventListener('click', function () {
+    writeLS(MENU_KEY, 'off');
+    syncMenuAccess();
+    closeDd();
+  });
   var resetLiveAudioTransientState = null;
   var stopLiveAudioNow = null;
   var adminAccessState = 'checking';
@@ -8344,6 +8349,24 @@
       }
     });
   }
+  function usualBarRow() {
+    return ''
+      + '<label class="menu-row settings-text-row">'
+      + '  <div><span class="label">Usually heard bar size</span><span class="hint">hours per bar, .5 is 30 minutes</span></div>'
+      + '  <input type="text" inputmode="decimal" class="settings-number" data-usual-bar autocomplete="off"'
+      + '    value="' + adminAttr(readLS(USUAL_BAR_KEY, USUAL_BAR_DEFAULT)) + '">'
+      + '</label>';
+  }
+  function wireUsualBar(scope) {
+    var input = scope.querySelector('[data-usual-bar]');
+    if (!input) return;
+    input.addEventListener('change', function () {
+      var slots = usualBarSlots(input.value);
+      // Show the size actually used; nonsense goes back to the saved one.
+      if (slots) writeLS(USUAL_BAR_KEY, String(+(slots / 12).toFixed(3)));
+      input.value = readLS(USUAL_BAR_KEY, USUAL_BAR_DEFAULT);
+    });
+  }
   function atlasAlwaysAllRow() {
     var on = atlasAlwaysAll();
     return ''
@@ -9420,15 +9443,68 @@
     var date = new Date(d + 'T12:00:00');
     return date.toLocaleDateString('en-US', style);
   }
-  function whenWhen(d, t) {
-    var days = whenHeardDays();
+  function whenDay(d) {
     var today = new Date();
     var yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
     var y = yesterday.getFullYear() + '-' + pad(yesterday.getMonth() + 1) + '-' + pad(yesterday.getDate());
-    var name = d === days[0] && days[0] === whenToday() ? 'today'
+    return d === whenToday() ? 'today'
       : d === y ? 'yesterday'
-      : whenDayName(d, { weekday: 'short', month: 'short', day: 'numeric' });
-    return name + ' at ' + whenClock(t);
+      : whenDayName(d, { month: 'short', day: 'numeric' });
+  }
+  // "Usually heard 7-10 AM": the shortest run of hours holding most of the
+  // bird's recent activity. Says nothing until there are a few days to go on.
+  function usualHeard(usual) {
+    var slots = usual && usual.slots;
+    if (!slots || slots.length !== 288 || usual.days < 3) return '';
+    var hours = Array(24).fill(0);
+    slots.forEach(function (n, i) { hours[Math.floor(i / 12)] += n; });
+    var total = hours.reduce(function (a, b) { return a + b; }, 0);
+    if (total < 8) return '';
+    var sum = function (start, length) {
+      var n = 0;
+      for (var i = 0; i < length; i++) n += hours[(start + i) % 24];
+      return n;
+    };
+    var start = 0, length = 0, best = 0;
+    while (best < total * 0.7) {
+      length++;
+      best = 0;
+      for (var h = 0; h < 24; h++) {
+        var n = sum(h, length);
+        if (n > best) { best = n; start = h; }
+      }
+    }
+    if (length > 7) {
+      var day = sum(6, 12) / total;
+      return day >= 0.75 ? 'Usually heard throughout the day'
+        : day <= 0.25 ? 'Usually heard throughout the night' : 'Usually heard day and night';
+    }
+    var end = (start + length) % 24;
+    var half = function (hour) { return hour < 12 ? ' AM' : ' PM'; };
+    return 'Usually heard ' + (start % 12 || 12) + (half(start) === half(end) ? '' : half(start))
+      + '\u2013' + (end % 12 || 12) + half(end);
+  }
+  // Width of each graph bar in hours (Settings, kept per browser): anything
+  // from 5 minutes to a day, rounded to the 5-minute slots the station sends.
+  var USUAL_BAR_KEY = 'bird:usualBar';
+  var USUAL_BAR_DEFAULT = '0.333'; // 20 minutes
+  function usualBarSlots(text) {
+    var hours = parseFloat(text);
+    return hours > 0 ? Math.max(1, Math.min(288, Math.round(hours * 12))) : 0;
+  }
+  // Lined up with the daily rows underneath. A size that does not divide the
+  // day leaves a narrower last bar, so heights are per slot to stay fair.
+  function usualBars(usual, size) {
+    if (!usualHeard(usual)) return '';
+    var bars = [];
+    for (var i = 0; i < 288; i += size) {
+      var part = usual.slots.slice(i, i + size);
+      bars.push({ width: part.length, n: part.reduce(function (a, b) { return a + b; }, 0) / part.length });
+    }
+    var top = Math.max.apply(null, bars.map(function (bar) { return bar.n; }));
+    return '<div class="when-usual' + (bars.length > 48 ? ' is-fine' : '') + '">' + bars.map(function (bar) {
+      return '<i style="flex-grow:' + bar.width + ';height:' + (bar.n / top * 100).toFixed(1) + '%"></i>';
+    }).join('') + '</div>';
   }
   function whenToday() {
     var n = new Date();
@@ -9467,7 +9543,7 @@
     return ' style="background:linear-gradient(90deg,' + night + ' 0 ' + dawn + ',' + dim + ' ' + dawn + ' ' + rise
       + ',transparent ' + rise + ' ' + set + ',' + dim + ' ' + set + ' ' + dusk + ',' + night + ' ' + dusk + ')"';
   }
-  function renderWhenHeard(dets, summary, sun) {
+  function renderWhenHeard(dets, usual, sun) {
     var line = document.getElementById('modalWhenLine');
     var chart = document.getElementById('modalWhenChart');
     var range = document.getElementById('modalWhenRange');
@@ -9479,24 +9555,13 @@
     var slots = 1440 / WHEN_SLOT_MINUTES;
     var byDay = {};
     days.forEach(function (d) { byDay[d] = { n: 0, on: {} }; });
-    var inWindow = [];
     dets.forEach(function (x) {
       var row = byDay[x.d];
       if (!row || !x.t) return;
       row.n += 1;
       row.on[Math.floor((+x.t.slice(0, 2) * 60 + +x.t.slice(3, 5)) / WHEN_SLOT_MINUTES)] = true;
-      inWindow.push(x);
     });
-    var heardDays = days.filter(function (d) { return byDay[d].n; }).length;
-    var sep = ' &nbsp;&middot;&nbsp; ';
-    var lastHeard = function (d, t) { return 'Last heard <b>' + escHtml(whenWhen(d, t)) + '</b>'; };
-    if (!inWindow.length) {
-      line.innerHTML = 'Not heard in the ' + escHtml(range.textContent.toLowerCase())
-        + (summary && summary.last_seen ? sep + lastHeard(summary.last_seen.slice(0, 10), summary.last_seen.slice(11, 16)) : '');
-    } else {
-      line.innerHTML = (days.length > 1 ? 'Heard on ' + heardDays + ' of the past ' + days.length + ' days' + sep : '')
-        + lastHeard(inWindow[0].d, inWindow[0].t);
-    }
+    line.textContent = usualHeard(usual);
     var html = days.map(function (d) {
       var row = byDay[d];
       var bars = '';
@@ -9514,7 +9579,9 @@
         + '>' + bars + '</div>'
         + '<span class="when-n">' + (row.n ? row.n.toLocaleString() : '&ndash;') + '</span>';
     }).join('');
-    chart.innerHTML = '<div class="when-grid">' + html + '</div><div class="when-axis"><i>12 AM</i><i>6 AM</i><i>Noon</i><i>6 PM</i><i>12 AM</i></div>';
+    var axis = '<div class="when-axis"><i>12 AM</i><i>6 AM</i><i>Noon</i><i>6 PM</i><i>12 AM</i></div>';
+    var bars = usualBars(usual, usualBarSlots(readLS(USUAL_BAR_KEY, USUAL_BAR_DEFAULT)) || 4);
+    chart.innerHTML = (bars ? bars + axis : '') + '<div class="when-grid">' + html + '</div>' + axis;
   }
 
   function rarityLabel(total, firstSeenIso) {
@@ -10287,6 +10354,8 @@
     }
     document.getElementById('modalAllTime').textContent = '-';
     document.getElementById('modalFirstSeen').textContent = '-';
+    document.getElementById('modalLastSeen').textContent = '-';
+    document.getElementById('modalLastSeenLabel').textContent = 'Last heard';
     document.getElementById('modalRarity').textContent = '-';
     document.getElementById('modalRarity').classList.remove('rare');
     document.getElementById('modalDesc').textContent = 'Loading description...';
@@ -10346,8 +10415,13 @@
       if (contentRequest !== POSTCARD_CONTENT_REQUEST) return;
       var s = j.summary || {};
       document.getElementById('modalCommon').textContent = s.com || sci;
-      document.getElementById('modalAllTime').textContent = (+s.total || 0).toLocaleString() + (+s.total === 1 ? ' time' : ' times');
+      document.getElementById('modalAllTime').textContent = (+s.total || 0).toLocaleString();
+      document.getElementById('modalAllTimeLabel').textContent = +s.total === 1 ? 'Time' : 'Times';
       document.getElementById('modalFirstSeen').textContent = s.first_seen ? fmtRecTime(s.first_seen.split(' ')[0], s.first_seen.split(' ')[1]) : '-';
+      if (s.last_seen) {
+        document.getElementById('modalLastSeen').textContent = whenClock(s.last_seen.slice(11));
+        document.getElementById('modalLastSeenLabel').textContent = 'Last heard ' + whenDay(s.last_seen.slice(0, 10));
+      }
       var rar = rarityLabel(+s.total || 0, s.first_seen);
       var rarEl = document.getElementById('modalRarity');
       rarEl.textContent = rar;
@@ -10393,7 +10467,7 @@
         : '<li class="rec-empty">No recordings yet.</li>';
       document.getElementById('modalRecordings').scrollTop = 0;
       return whenHeardDetections(sci, allDets, speciesScope, speciesRequest).then(function (all) {
-        if (contentRequest === POSTCARD_CONTENT_REQUEST) renderWhenHeard(all, s, j.sun);
+        if (contentRequest === POSTCARD_CONTENT_REQUEST) renderWhenHeard(all, j.usual, j.sun);
       });
     }).catch(function () {
       if (contentRequest !== POSTCARD_CONTENT_REQUEST) return;
@@ -13607,6 +13681,7 @@
           + themeRow()
           + (window.AVIAN_BUNDLES ? window.AVIAN_BUNDLES.rowMarkup() : '')
           + labelsRow()
+          + usualBarRow()
           + atlasAlwaysAllRow()
           + atlasStampsRow()
           + settingsText('SITE_NAME', 'Station name', v.SITE_NAME || 'BirdNET-Pi', 60)
@@ -13700,6 +13775,7 @@
         // settings queue. Loading the handwriting face triggers the second
         // render with its final measured metrics.
         wireLabelsPreference(adminBody);
+        wireUsualBar(adminBody);
         // Atlas-only preference: apply immediately without touching the
         // shared time picker or sending a station settings request.
         var atlasAllSwitch = adminBody.querySelector('[data-atlas-always-all]');
@@ -15554,7 +15630,7 @@
       var node = document.getElementById(id);
       if (node) node.textContent = '';
     });
-    ['modalAllTime', 'modalFirstSeen', 'modalFamily', 'modalGenus', 'modalSpecies', 'modalRarity'].forEach(function (id) {
+    ['modalAllTime', 'modalFirstSeen', 'modalLastSeen', 'modalWhenLine', 'modalFamily', 'modalGenus', 'modalSpecies', 'modalRarity'].forEach(function (id) {
       var node = document.getElementById(id);
       if (node) node.textContent = '-';
     });

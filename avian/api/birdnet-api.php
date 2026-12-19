@@ -126,6 +126,21 @@ function stationSunTimes(SQLite3 $db, string $confPath): ?array {
     return $out;
 }
 
+// When in the day a bird has been around lately, for the popout's "Usually
+// heard" graph: up to three months, so it follows the season. For each
+// 5-minute slot of the day, how many days the bird was heard in it, so one
+// noisy visit does not decide it.
+function usualTimes(SQLite3 $db, string $sci): array {
+    $recent = "FROM detections WHERE Sci_Name = :sn AND Date >= DATE('now','localtime','-90 day')";
+    $slots = array_fill(0, 288, 0);
+    foreach (rows($db,
+      "SELECT CAST(substr(Time,1,2) AS INT)*12 + CAST(substr(Time,4,2) AS INT)/5 AS slot, "
+    . "COUNT(DISTINCT Date) AS n $recent GROUP BY slot", [':sn' => $sci]) as $row) {
+        if (isset($slots[(int)$row['slot']])) $slots[(int)$row['slot']] = (int)$row['n'];
+    }
+    return ['days' => (int)(one($db, "SELECT COUNT(DISTINCT Date) AS n $recent", [':sn' => $sci])['n'] ?? 0), 'slots' => $slots];
+}
+
 function nonBirdNames(): array {
     $names = [];
     $lines = @file(dirname(__DIR__) . '/nonbird.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
@@ -561,6 +576,7 @@ switch ($action) {
             'summary' => $summary,
             'detections' => $detections,
             'page' => ['limit' => $limit, 'offset' => $offset, 'returned' => count($detections)],
+            'usual' => $educatorScope === null && $offset === 0 ? usualTimes($db, $sci) : null,
             'sun' => $educatorScope === null && $offset === 0 ? stationSunTimes($db, $places[0]['conf']) : null,
         ]);
         break;
