@@ -2320,7 +2320,7 @@ body.postcard-open { overflow: hidden; }
 .postcard-recordings .rec-player-controls {
   position: absolute; z-index: 7; inset: auto 0 0;
   height: 30px; padding: 0 6px;
-  display: grid; grid-template-columns: 24px minmax(0, 1fr) auto;
+  display: grid; grid-template-columns: 24px auto minmax(0, 1fr) auto;
   align-items: center; gap: 7px;
   border-top: 1px solid var(--card-rule);
   color: var(--card-ink); background: var(--card-panel);
@@ -2352,6 +2352,34 @@ body.postcard-open { overflow: hidden; }
   font-variant-numeric: tabular-nums;
   letter-spacing: .04em;
 }
+.postcard-recordings .rec-volume {
+  min-width: 0; max-width: 170px; width: 100%;
+  justify-self: end;
+  display: flex; align-items: center; gap: 4px;
+  color: var(--card-muted);
+}
+.postcard-recordings .rec-volume svg { flex: none; width: 13px; height: 13px; }
+.postcard-recordings .rec-volume input {
+  -webkit-appearance: none; appearance: none;
+  flex: 1; min-width: 0; width: 100%; height: 28px;
+  margin: 0; padding: 0; border: 0;
+  /* The line, and a tick in the middle for normal volume. */
+  background:
+    linear-gradient(var(--card-muted), var(--card-muted)) center / 1px 9px no-repeat,
+    linear-gradient(var(--card-rule), var(--card-rule)) center / 100% 2px no-repeat;
+  cursor: pointer; touch-action: pan-y;
+}
+.postcard-recordings .rec-volume input::-webkit-slider-runnable-track { height: 28px; background: transparent; }
+.postcard-recordings .rec-volume input::-moz-range-track { background: transparent; }
+.postcard-recordings .rec-volume input::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 12px; height: 12px; margin-top: 8px;
+  border: 0; border-radius: 50%; background: var(--card-ink);
+}
+.postcard-recordings .rec-volume input::-moz-range-thumb {
+  width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--card-ink);
+}
+.postcard-recordings .rec-volume input:focus-visible { outline: 1px solid var(--card-ink); outline-offset: -2px; }
 .postcard-recordings .rec-loop-toggle {
   height: 22px; padding: 0 6px;
   display: inline-flex; align-items: center; gap: 4px;

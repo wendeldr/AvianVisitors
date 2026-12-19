@@ -352,6 +352,7 @@ const retainedStampContext = {
     retainedStops += 1;
   },
   audioClaim() { retainedClaims += 1; },
+  playLouder() {},
   setAtlasCardButtonState(button, state) {
     assert.equal(button, retainedStampButton);
     retainedStates.push(state);
@@ -430,6 +431,8 @@ const raceContext = {
   ICON_PAUSE: '<pause>',
   _decodedCache: {},
   audioClaim() { raceClaims += 1; },
+  playLouder() {},
+  stopLouder() {},
   audioRelease() { raceReleases += 1; },
   setTimeout() { return 1; },
 };
@@ -504,6 +507,7 @@ const audioContext = {
   atlasCardAudio: { pause() { pauses += 1; } },
   atlasCardAudioButton: audioButton,
   audioRelease() { releases += 1; },
+  stopLouder() {},
   setTimeout() { return 1; },
 };
 vm.createContext(audioContext);

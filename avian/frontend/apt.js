@@ -4990,6 +4990,7 @@
   var ICON_CLOSE = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.2 3.2 L8.8 8.8 M8.8 3.2 L3.2 8.8"/></svg>';
   var ICON_PLAY = '<svg viewBox="0 0 12 12" fill="currentColor"><path d="M3 2 L10 6 L3 10 Z"/></svg>';
   var ICON_PAUSE = '<svg viewBox="0 0 12 12" fill="currentColor"><rect x="3" y="2" width="2.5" height="8"/><rect x="6.5" y="2" width="2.5" height="8"/></svg>';
+  var ICON_VOLUME = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 6.2v3.6h2.3L8.4 12.6V3.4L5.1 6.2z"/><path d="M10.8 6a2.8 2.8 0 0 1 0 4M12.6 4.2a5.4 5.4 0 0 1 0 7.6"/></svg>';
   var ICON_LOOP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 5.4h7.6l-1.7-1.7M12.8 10.6H5.2l1.7 1.7"/><path d="M12.8 5.4v2M3.2 10.6v-2"/></svg>';
   var ICON_MORE_VERTICAL = '<svg viewBox="0 0 128 512" fill="currentColor" aria-hidden="true"><path d="M64 360a56 56 0 1 0 0 112 56 56 0 1 0 0-112zm0-152a56 56 0 1 0 0 112 56 56 0 1 0 0-112zM120 96A56 56 0 1 0 8 96a56 56 0 1 0 112 0z"/></svg>';
   var ICON_MOVE = '<svg viewBox="0 0 448 512" fill="currentColor" aria-hidden="true"><path d="M438.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-160-160c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L338.7 224 32 224C14.3 224 0 238.3 0 256s14.3 32 32 32l306.7 0L233.4 393.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l160-160z"/></svg>';
@@ -5910,6 +5911,7 @@
     atlasCardAudioButton = null;
     if (audio) {
       try { audio.pause(); } catch (e) { }
+      stopLouder();
     }
     if (btn) {
       clearAtlasCardProgress(btn.closest('.bird-card'));
@@ -5943,7 +5945,7 @@
             .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
             .then(function (b) { return actx.decodeAudioData(b); })
             .then(function (buf) {
-              _decodedCache[aurl] = buf;
+              rememberDecoded(aurl, buf);
               // Guard on document containment, not spectroWrap.contains:
               // a 30s refreshAll() poll can rebuild the atlas and detach
               // this card mid-decode. The detached wrap still "contains"
@@ -5984,6 +5986,7 @@
       }
     });
     atlasCardAudio = audio;
+    playLouder(audio, card.dataset.audio);
     audio.load();
   }
   function wireAtlasCardAudio(grid) {
@@ -9686,7 +9689,7 @@
     audioRelease(stopModalAudio);
     stopCursorLoop();
     modalAudioToken += 1;
-    if (modalAudio) { try { modalAudio.pause(); } catch (e) { } modalAudio = null; }
+    if (modalAudio) { try { modalAudio.pause(); } catch (e) { } modalAudio = null; stopLouder(); }
     if (modalRecBtn) {
       var prevRow = modalRow();
       if (prevRow) {
@@ -10357,7 +10360,9 @@
         ? dets.map(function (d) {
           return '<li class="rec-row" data-file="' + escHtml(d.file || '') + '" data-date="' + escHtml(d.d || '')
             + '" data-detection="' + adminAttr(educatorDetectionId(d.detection_id) || '')
-            + '" data-edu="' + adminAttr(speciesScope) + '">'
+            + '" data-edu="' + adminAttr(speciesScope)
+            // Every clip repeats from start to end until loop is switched off.
+            + '" data-loop-enabled="true" data-loop-initialized="true" data-loop-start="0" data-loop-end="1">'
             + '<button class="rec-row-toggle" type="button" aria-expanded="false">'
             + '<span class="when"><b>' + fmtRecTime(d.d, d.t) + '</b></span>'
             + '<span class="conf"><b>' + ((+d.conf || 0) * 100).toFixed(0) + '%</b></span>'
@@ -10370,11 +10375,14 @@
             + '<div class="rec-spectro-cursor"></div>'
             + '<div class="rec-spectro-scrub" role="slider" aria-label="Scrub recording spectrogram" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"></div>'
             + '<button class="rec-loop-handle" data-edge="start" type="button" role="slider" aria-label="Repeat section start" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="-1"></button>'
-            + '<button class="rec-loop-handle" data-edge="end" type="button" role="slider" aria-label="Repeat section end" aria-valuemin="0" aria-valuemax="100" aria-valuenow="25" tabindex="-1"></button>'
+            + '<button class="rec-loop-handle" data-edge="end" type="button" role="slider" aria-label="Repeat section end" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" tabindex="-1"></button>'
             + '<div class="rec-player-controls">'
             + '<button class="rec-player-toggle" type="button" aria-label="Play recording">' + ICON_PLAY + '</button>'
             + '<span class="rec-player-time" aria-hidden="true">0:00 / --:--</span>'
-            + '<button class="rec-loop-toggle" type="button" aria-label="Repeat a selected section" aria-pressed="false">' + ICON_LOOP + '<span>loop</span></button>'
+            + '<label class="rec-volume">' + ICON_VOLUME
+            + '<input type="range" min="-15" max="15" step="1" value="' + playbackVolume
+            + '" aria-label="Recording volume" aria-valuetext="' + volumeText(playbackVolume) + '"></label>'
+            + '<button class="rec-loop-toggle" type="button" aria-label="Stop repeating selected section" aria-pressed="true">' + ICON_LOOP + '<span>loop</span></button>'
             + '</div>'
             + '</div>'
             + (/^[a-f0-9]{64}$/.test(d.correction_key || '') && educatorDetectionId(d.detection_id)
@@ -14283,6 +14291,103 @@
   // Cache decoded AudioBuffers per file so repeated expand/collapse on
   // the same row doesn't re-fetch + re-decode the mp3.
   var _decodedCache = {};
+  function rememberDecoded(key, buffer) {
+    _decodedCache[key] = buffer;
+    if (louder && louder.key === key) louder.settle();
+  }
+
+  // Clips are saved as quietly as the mic heard them. Playback raises each one
+  // to about the same level, without the low rumble, and holds back sudden
+  // loud sounds. The saved files are not changed.
+  var LOUDER_TARGET = 0.1;   // -20 dBFS for the louder moments of a clip
+  var LOUDER_MAX = 40;       // +32 dB, so a silent clip is not turned into a roar
+  var LOUDER_HIGHPASS = 200; // Hz; below the lowest owls and doves
+  function clipGain(samples, rate) {
+    var w = 2 * Math.PI * LOUDER_HIGHPASS / rate;
+    var cos = Math.cos(w), alpha = Math.sin(w) / Math.SQRT2;
+    var b = (1 + cos) / 2 / (1 + alpha), a1 = -2 * cos / (1 + alpha), a2 = (1 - alpha) / (1 + alpha);
+    var x1 = 0, x2 = 0, y1 = 0, y2 = 0, u1 = 0, u2 = 0;
+    var size = Math.round(rate / 20), sum = 0, levels = [];
+    for (var i = 0; i < samples.length; i++) {
+      var x = samples[i];
+      var y = b * (x - 2 * x1 + x2) - a1 * y1 - a2 * y2;
+      var u = b * (y - 2 * y1 + y2) - a1 * u1 - a2 * u2;
+      x2 = x1; x1 = x; y2 = y1; y1 = y; u2 = u1; u1 = u;
+      sum += u * u;
+      if ((i + 1) % size === 0) { levels.push(Math.sqrt(sum / size)); sum = 0; }
+    }
+    if (!levels.length) return 1;
+    levels.sort(function (p, q) { return p - q; });
+    var level = levels[Math.floor((levels.length - 1) * 0.95)];
+    return level > 0 ? Math.max(1, Math.min(LOUDER_MAX, LOUDER_TARGET / level)) : 1;
+  }
+  var louder = null;
+  // The slider's setting in dB, on top of each clip's own boost. It goes in
+  // ahead of the limiter, so turning it up cannot distort the sound.
+  var playbackVolume = 0;
+  function volumeText(db) {
+    return db ? (db > 0 ? '+' : '') + db + ' decibels' : 'normal';
+  }
+  function setPlaybackVolume(db) {
+    playbackVolume = Math.max(-15, Math.min(15, +db || 0));
+    if (louder) louder.level();
+  }
+  function stopLouder() {
+    if (!louder) return;
+    louder.nodes.forEach(function (node) { try { node.disconnect(); } catch (e) { } });
+    louder = null;
+  }
+  // Called from the tap that starts a clip, which is when browsers allow sound.
+  // If Web Audio is not available the clip simply plays at its saved level.
+  function playLouder(audio, key) {
+    var ctx = getSpecCtx();
+    if (!ctx || !ctx.createMediaElementSource) return;
+    // Otherwise an iPhone's silent switch would mute clips it used to play.
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { }
+    if (louder && louder.audio !== audio) stopLouder();
+    if (!louder) louder = { audio: audio, key: key, nodes: [], settle: function () { }, level: function () { } };
+    var mine = louder;
+    function connect() {
+      if (louder !== mine || mine.nodes.length || ctx.state !== 'running') return;
+      var source;
+      try { source = ctx.createMediaElementSource(audio); } catch (e) { return; }
+      var low = ctx.createBiquadFilter(), lower = ctx.createBiquadFilter();
+      [low, lower].forEach(function (filter) {
+        filter.type = 'highpass';
+        filter.frequency.value = LOUDER_HIGHPASS;
+        filter.Q.value = -3.01; // dB; the same filter clipGain measures through
+      });
+      var gain = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
+      // Browsers add about 7 dB of their own to make up for these settings, so
+      // clips end near -13 dBFS and peaks stay under -4.
+      limiter.threshold.value = -12;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.2;
+      mine.nodes = [source, low, lower, gain, limiter];
+      mine.nodes.reduce(function (from, to) { from.connect(to); return to; }).connect(ctx.destination);
+      var settled = false, boost = 1;
+      mine.level = function () {
+        gain.gain.setTargetAtTime(boost * Math.pow(10, playbackVolume / 20), ctx.currentTime, 0.03);
+      };
+      gain.gain.value = Math.pow(10, playbackVolume / 20);
+      mine.settle = function () {
+        var buffer = _decodedCache[key];
+        if (!buffer || settled) return;
+        settled = true;
+        if (!buffer.__louder) buffer.__louder = clipGain(buffer.getChannelData(0), buffer.sampleRate);
+        boost = buffer.__louder;
+        mine.level();
+      };
+      mine.settle();
+    }
+    if (ctx.state === 'running') connect();
+    else {
+      var resumed = ctx.resume();
+      if (resumed && resumed.then) resumed.then(connect, function () { });
+    }
+  }
 
   // Minimal in-place Cooley-Tukey radix-2 FFT (n must be a power of 2).
   // Operates on parallel real/imag Float32Array buffers. ~30 lines and
@@ -14525,12 +14630,17 @@
 
   // Lazy-add + paint the canvas-based spectrogram for a row's strip.
   // Decoded buffers are cached per file so re-expanding is instant.
+  function recordingCacheKey(row) {
+    var rowScope = validEducatorScopeKey(row.dataset.edu) ? row.dataset.edu : '';
+    var detection = rowScope ? educatorDetectionId(row.dataset.detection) : null;
+    return (rowScope || 'station') + '|' + (detection || '') + '|' + (row.dataset.file || '');
+  }
   function ensureSpectroImage(row) {
     var file = row && row.dataset.file;
     if (!file) return;
     var rowScope = validEducatorScopeKey(row.dataset.edu) ? row.dataset.edu : '';
     var detection = rowScope ? educatorDetectionId(row.dataset.detection) : null;
-    var mediaCacheKey = (rowScope || 'station') + '|' + (detection || '') + '|' + file;
+    var mediaCacheKey = recordingCacheKey(row);
     var strip = row.querySelector('.rec-spectro');
     if (!strip) return;
     var loadingEl = strip.querySelector('.rec-spectro-loading');
@@ -14574,7 +14684,7 @@
         })
         .then(function (buffer) { return ctx.decodeAudioData(buffer); })
         .then(function (audioBuffer) {
-          _decodedCache[cacheKey] = audioBuffer;
+          rememberDecoded(cacheKey, audioBuffer);
           return audioBuffer;
         });
     }
@@ -14693,6 +14803,7 @@
         }
       }
       audioClaim(stopModalAudio);
+      playLouder(modalAudio, recordingCacheKey(row));
       var resumePromise = modalAudio.play();
       if (resumePromise && resumePromise.catch) {
         resumePromise.catch(function () {
@@ -14714,6 +14825,7 @@
     audio.preload = 'metadata';
     audio.__sourceIndex = -1;
     audio.__sources = sources;
+    playLouder(audio, recordingCacheKey(row));
 
     function unavailable() {
       if (token !== modalAudioToken || audio !== modalAudio) return;
@@ -14880,6 +14992,16 @@
     var toggle = ev.target.closest('.rec-row-toggle');
     var row = toggle && toggle.closest('.rec-row');
     if (row) setRecordingExpanded(row, !row.classList.contains('expanded'));
+  });
+
+  // One volume for all recordings; every open row shows the same setting.
+  modalRecordings.addEventListener('input', function (ev) {
+    if (!ev.target.matches || !ev.target.matches('.rec-volume input')) return;
+    setPlaybackVolume(ev.target.value);
+    modalRecordings.querySelectorAll('.rec-volume input').forEach(function (slider) {
+      slider.value = String(playbackVolume);
+      slider.setAttribute('aria-valuetext', volumeText(playbackVolume));
+    });
   });
 
   // The spectrogram is the scrub surface. Horizontal pointer motion seeks;
