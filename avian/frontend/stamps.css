@@ -586,7 +586,7 @@
   transition: transform 260ms cubic-bezier(.22,1,.36,1);
 }
 @media (prefers-color-scheme: dark) {
-  .stamp-fit { --stamp-edge-line: rgba(244,240,232,.32); }
+  :root:not([data-theme="light"]) .stamp-fit { --stamp-edge-line: rgba(244,240,232,.32); }
 }
 :root[data-theme="dark"] .stamp-fit { --stamp-edge-line: rgba(244,240,232,.32); }
 

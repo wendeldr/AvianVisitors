@@ -393,8 +393,8 @@
     if (location.hash === '#birds') return 'bird';
     try { return sessionStorage.getItem(KIND_KEY) === 'other' ? 'other' : 'bird'; } catch (e) { return 'bird'; }
   })();
-  // Which station's birds. '' is the station serving the page, which every
-  // visit opens on; the others are offered once it says it holds them.
+  // Which station's birds. '' is the station serving the page; the station
+  // switch sets it before the first fetch.
   var currentPlace = '';
   var SOUND_LABELS = {
     'Dog': 1, 'Engine': 1, 'Environmental': 1, 'Fireworks': 1, 'Gun': 1, 'Human non-vocal': 1,
@@ -959,10 +959,11 @@
     refreshArtStyle();
   });
 
-  // Which station to show. Every visit opens on the serving station's own.
-  // Until it says otherwise that is Vevay, alone: All matches it and Milford
-  // says it is not set up. The last answer is remembered for the first paint.
+  // Which station to show: the one this browser last picked, or All. Until the
+  // serving station says otherwise it is Vevay, alone: All matches it and
+  // Milford says it is not set up. Its last answer is remembered for next time.
   var PLACES_KEY = 'bird:places:v1';
+  var PLACE_KEY = 'bird:place:v1';
   var PLACES = { home: 'vevay', available: ['vevay'] };
   function validPlaces(value) {
     return !!value && typeof value.home === 'string' && Array.isArray(value.available)
@@ -973,7 +974,14 @@
     if (validPlaces(savedPlaces)) PLACES = savedPlaces;
   } catch (e) { }
   var placePick = document.getElementById('placePick');
-  var placeShown = PLACES.home;
+  var placeShown = readLS(PLACE_KEY, 'all');
+  if (PLACES.available.indexOf(placeShown) === -1) placeShown = 'all';
+  // A station that serves only itself ignores the place, so All is always safe.
+  function placeParam(place) {
+    if (place === 'all') return 'all';
+    return place === PLACES.home || PLACES.available.indexOf(place) === -1 ? '' : place;
+  }
+  currentPlace = placeParam(placeShown);
   function syncPlacePick() {
     if (!placePick) return;
     var missing = placeShown !== 'all' && PLACES.available.indexOf(placeShown) === -1;
@@ -988,17 +996,20 @@
   }
   function applyPlaces(value) {
     if (!validPlaces(value) || JSON.stringify(value) === JSON.stringify(PLACES)) return;
-    if (placeShown === PLACES.home) placeShown = value.home;
     PLACES = { home: value.home, available: value.available };
     writeLS(PLACES_KEY, JSON.stringify(PLACES));
     syncPlacePick();
+    setTimeout(loadPlace, 0); // a station picked before this answer arrived
   }
   function setPlace(place) {
     if (place === placeShown) return;
     placeShown = place;
+    if (place === 'all' || PLACES.available.indexOf(place) !== -1) writeLS(PLACE_KEY, place);
     syncPlacePick();
-    var next = place === PLACES.home || (place === 'all' && PLACES.available.length < 2)
-      || (place !== 'all' && PLACES.available.indexOf(place) === -1) ? '' : place;
+    loadPlace();
+  }
+  function loadPlace() {
+    var next = placeParam(placeShown);
     if (next === currentPlace) return;
     currentPlace = next;
     if (activePostcardSci) {
@@ -1079,7 +1090,11 @@
   var LEGACY_THEME_KEY = 'bird:theme';
   var THEME_QUERY = '(prefers-color-scheme: dark)';
   var sessionThemePreference = null;
+  // data-theme-lock on <html> gives every visitor that theme and hides the
+  // Theme setting. Saved choices are kept for when it is removed.
+  var THEME_LOCK = document.documentElement.getAttribute('data-theme-lock') || '';
   function themePreference() {
+    if (THEME_LOCK) return THEME_LOCK;
     if (sessionThemePreference) return sessionThemePreference;
     var pref = readLS(THEME_KEY, '');
     if (pref === 'auto' || pref === 'light' || pref === 'dark') return pref;
@@ -8278,6 +8293,7 @@
   // data-theme-seg so wireSettingsControls skips it. It applies instantly
   // and is not part of the Pi config save flow.
   function themeRow() {
+    if (THEME_LOCK) return '';
     var cur = themePreference();
     var icons = {
       auto: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="8.5" rx="1.5"/><path d="M5.25 13.5h5.5M8 11v2.5"/></svg>',

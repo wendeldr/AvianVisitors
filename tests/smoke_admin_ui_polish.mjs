@@ -58,6 +58,7 @@ vm.runInContext([
 ].join('\n'), markupContext);
 
 const preferenceMarkupContext = {
+  THEME_LOCK: '',
   themePreference() { return 'auto'; },
   readLS() { return 'on'; },
 };
