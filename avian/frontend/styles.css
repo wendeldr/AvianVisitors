@@ -1578,11 +1578,13 @@
   .ov-note { padding: 90px 0; text-align: center; }
   .stats-new h3 { margin: 0; color: var(--ink); font: 600 21px/1.2 ui-serif, "Iowan Old Style", Georgia, serif; }
   .ov-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; }
+  .ov-hint { margin-right: auto; padding-top: 5px; }
+  @media (max-width: 720px) { .ov-hint { display: none; } }
   .ov-boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
   .ov-box, .ov-card { border-radius: 12px; box-shadow: var(--edge-lg); background: var(--paper); }
   .ov-box { padding: 16px 10px; text-align: center; }
   .ov-box b { display: block; margin: 7px 0 6px; font: 600 32px/1.1 ui-serif, "Iowan Old Style", Georgia, serif; font-variant-numeric: tabular-nums; }
-  .ov-label, .ov-box small, .ov-legend, .ov-axis, .ov-lane small, .ov-bar small, .ov-sides, .ov-more {
+  .ov-label, .ov-hint, .ov-box small, .ov-legend, .ov-axis, .ov-lane small, .ov-bar small, .ov-sides, .ov-more {
     font: 500 11px/1.3 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink-soft);
   }
   .ov-box small { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 7px; }
@@ -1632,6 +1634,10 @@
   .ov-sides span:first-child { text-align: right; }
   .ov-versus li { min-height: 30px; cursor: pointer; }
   .ov-versus .ov-name { padding: 0 12px; text-align: center; }
+  #ovVersus:has(> .ov-solo) { max-width: none; }
+  .ov-versus.ov-solo { margin-top: 12px; }
+  .ov-versus.ov-solo li { grid-template-columns: 190px minmax(0, 1fr); }
+  .ov-solo .ov-name { padding-left: 0; text-align: left; }
   .ov-bar { display: flex; align-items: center; gap: 8px; }
   .ov-bar:first-child { flex-direction: row-reverse; }
   .ov-bar i { flex: 0 1 auto; width: calc((100% - 44px) * var(--size)); min-width: 2px; height: 11px; border-radius: 2px; background: var(--station, var(--ink)); }
@@ -1655,7 +1661,9 @@
     .ov-lane { height: 16px; }
     .ov-lane small { right: calc(100% + 5px); font-size: 9px; }
     .ov-sides, .ov-versus li { grid-template-columns: minmax(0, 1fr) 116px minmax(0, 1fr); }
+    .ov-versus.ov-solo li { grid-template-columns: 130px minmax(0, 1fr); }
     .ov-versus .ov-name { padding: 3px 6px; font-size: 13.5px; }
+    .ov-solo .ov-name { padding-left: 0; }
     .ov-bar { gap: 5px; }
     .ov-bar small { font-size: 10px; }
     .ov-bar i { width: calc((100% - 32px) * var(--size)); }

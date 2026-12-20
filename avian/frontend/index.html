@@ -14,7 +14,7 @@
 function systemTheme(){try{return window.matchMedia&&window.matchMedia(q).matches?'dark':'light';}catch(e){return'light';}}
 function preference(){try{var v=localStorage.getItem('bird:theme:v2');if(v==='auto'||v==='light'||v==='dark')return v;var old=localStorage.getItem('bird:theme');return old==='light'||old==='dark'?old:'auto';}catch(e){return'auto';}}
 var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemTheme());})();</script>
-  <link rel="stylesheet" href="./styles.css?v=r230">
+  <link rel="stylesheet" href="./styles.css?v=r231">
   <link rel="stylesheet" href="./bundles.css?v=r3">
   <link rel="stylesheet" href="./stamps.css?v=r356">
   <link rel="stylesheet" href="./stamp-batch-root.css?v=r254">
@@ -145,7 +145,7 @@ var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme
             <div id="ovRhythm"></div>
           </section>
           <section class="ov-section">
-            <header class="ov-head"><h3>Who sings when</h3>
+            <header class="ov-head"><h3>Who sings when</h3><span class="ov-hint">Bigger dot = More heard that hour</span>
             <div class="sort-row" data-stats-sort="when" role="group" aria-label="Sort this chart">
               <span>Sort:</span>
               <button data-sort="life" type="button">Newest</button>
@@ -446,6 +446,6 @@ var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme
 <script src="./stamp-batch-c.js?v=r235"></script>
 <script src="./collage-layout.js?v=r2"></script>
 <script src="./bundle-ui.js?v=r13"></script>
-<script src="./apt.js?v=r292"></script>
+<script src="./apt.js?v=r293"></script>
 </body>
 </html>

@@ -58,6 +58,9 @@ assert.equal(when.match(/class="ov-lane"/g).length, 3, 'a station that never hea
 assert.match(when, /--size:1\.000[\s\S]*--size:0\.667/, 'both stations share the bird\'s scale');
 assert.match(when, /linear-gradient/);
 assert.match(page.overviewVersus(data, birds), /data-station="milford"><small>&ndash;/);
+const solo = page.overviewVersus({ ...data, stations: ['vevay'] }, birds);
+assert.equal(solo.match(/class="ov-bar"/g).length, 2, 'one station still gets its bars');
+assert.doesNotMatch(solo, /NaN|undefined|milford/);
 
 const points = (markup) => [...markup.matchAll(/<path data-station="\w+" d="(.*?)"/g)].map((m) => m[1].split('L').length);
 assert.deepEqual(points(page.overviewRhythm(data)), [289, 289]);

@@ -3874,13 +3874,17 @@
   function overviewVersus(data, birds) {
     var names = stationOrder(data.stations);
     var top = Math.max.apply(null, birds.map(function (bird) {
-      return Math.max(bird.counts[names[0]], bird.counts[names[1]]);
+      return Math.max.apply(null, names.map(function (name) { return bird.counts[name]; }));
     }).concat(1));
     function side(bird, name) {
       var n = bird.counts[name];
       return '<span class="ov-bar" data-station="' + name + '">' + (n ? '<i style="--size:' + (n / top).toFixed(4) + '"></i>' : '')
         + '<small>' + (n ? fmtN(n) : '&ndash;') + '</small></span>';
     }
+    // One station: the same bars, all running one way.
+    if (names.length < 2) return '<ol class="ov-versus ov-solo">' + birds.map(function (bird) {
+      return '<li data-sci="' + escHtml(bird.sci) + '"><span class="ov-name">' + escHtml(bird.com) + '</span>' + side(bird, names[0]) + '</li>';
+    }).join('') + '</ol>';
     return '<div class="ov-sides" aria-hidden="true"><span data-station="' + names[0] + '">&larr; ' + stationName(names[0])
       + '</span><span></span><span data-station="' + names[1] + '">' + stationName(names[1]) + ' &rarr;</span></div><ol class="ov-versus">'
       + birds.map(function (bird) {
@@ -3917,11 +3921,9 @@
       return '<span data-station="' + name + '">' + stationName(name) + '</span>';
     }).join('') : '';
     document.getElementById('ovRhythm').innerHTML = overviewRhythm(data);
-    document.getElementById('ovVersusSection').hidden = !two;
-    if (two) document.getElementById('ovVersusTitle').textContent = stationOrder(data.stations).map(stationName).join(' vs ');
+    document.getElementById('ovVersusTitle').textContent = two ? stationOrder(data.stations).map(stationName).join(' vs ') : 'Times heard';
     [['when', 'ovWhen', overviewWhen], ['versus', 'ovVersus', overviewVersus]].forEach(function (part) {
       var chart = part[0], sort = statsSort(chart);
-      if (chart === 'versus' && !two) return;
       var list = sortBirds(birds, sort);
       document.getElementById(part[1]).innerHTML = part[2](data, statsShowAll[chart] ? list : list.slice(0, STATS_TOP));
       document.querySelectorAll('[data-stats-sort="' + chart + '"] button').forEach(function (button) {
