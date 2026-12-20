@@ -288,6 +288,14 @@
     var threshold = stage.classList.contains('is-compact') ? 8 : 26;
     stage.classList.toggle('is-compact', canScroll && view.scrollTop > threshold);
   }
+  // Safari's tap on the clock only scrolls the page itself, never a view
+  // inside it, so the title bar does that job.
+  if (staticHead) staticHead.addEventListener('click', function (ev) {
+    var view = document.getElementById('v' + currentView);
+    if (!view || (ev.target.closest && ev.target.closest('button, a'))) return;
+    var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    view.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
+  });
   function queueCompactHeader() {
     if (compactFrame) return;
     compactFrame = requestAnimationFrame(syncCompactHeader);
@@ -2641,9 +2649,9 @@
     collage.style.cursor = hit ? 'pointer' : 'default';
     var tip = document.getElementById('collageTip');
     if (tip) {
-      // With labels on, every bird already wears its name - the pill
-      // would just say it twice.
-      if (hit && !labelsOn()) {
+      // A bird that already wears its name does not need the pill to say it
+      // twice. A crowded collage leaves the names off.
+      if (hit && !hit.labelRows) {
         var s = hit.data;
         var n = +s.n || 0;
         var noun = (n === 1) ? 'call' : 'calls';
@@ -3880,6 +3888,16 @@
           + '<span class="ov-name">' + escHtml(bird.com) + '</span>' + side(bird, names[1]) + '</li>';
       }).join('') + '</ol>';
   }
+  // Two stations on one line have a dot between them. Where the second drops
+  // to its own line there is nothing left to separate.
+  function tidyBoxDots() {
+    var lines = document.querySelectorAll('#ovBoxes small');
+    lines.forEach(function (line) { line.classList.remove('wraps'); });
+    Array.prototype.filter.call(lines, function (line) {
+      return line.lastElementChild.offsetTop > line.firstElementChild.offsetTop;
+    }).forEach(function (line) { line.classList.add('wraps'); });
+  }
+  window.addEventListener('resize', tidyBoxDots, { passive: true });
   function renderOverview() {
     var data = DATA.overview;
     var note = document.getElementById('ovNote');
@@ -3890,6 +3908,7 @@
     body.hidden = !birds.length;
     if (!birds.length) { note.textContent = EMPTY_WINDOW_COPY; return; }
     document.getElementById('ovBoxes').innerHTML = overviewBoxes(data, birds);
+    tidyBoxDots();
     document.getElementById('ovRhythmTitle').textContent = data.date && data.date !== data.station_date
       ? 'Rhythm on ' + shortStatsDate(data.date)
       : (!data.date && data.hours > 24 ? 'Rhythm of an average day' : 'Today\u2019s rhythm');
@@ -15554,7 +15573,7 @@
   var activeClassicPostcardSource = null;
   var postcardCloseTimer = 0;
   var postcardDrawerHandle = postcardModal && postcardModal.querySelector('.postcard-drawer-handle');
-  var postcardDrawerMedia = window.matchMedia ? window.matchMedia('(max-width: 860px)') : null;
+  var postcardDrawerMedia = window.matchMedia ? window.matchMedia('(max-width: 860px), (max-width: 1000px) and (max-height: 500px)') : null;
   var postcardDrawerState = {
     pointerId: null,
     startY: 0,

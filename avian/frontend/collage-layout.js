@@ -8,7 +8,7 @@
  * positions and label paths, nothing live.
  */
 (function (root) {
-  var VERSION = 2;          // bump when output for the same input changes
+  var VERSION = 3;          // bump when output for the same input changes
   var GRID_STRIDE = 4;      // viewport px per occupancy cell
   var COLLAGE_LABEL_PAD = 1;
 
@@ -1567,7 +1567,19 @@
   // everything lands on screen. job: { W, H, xBias, yBias, pad, labels,
   // tiles: [{ maskId, name, fullW, fullH }] }, masks already put. Returns
   // tiles in paint order, each carrying the index of the job tile it is.
+  // Names take room. When some birds cannot be placed with them (a phone held
+  // sideways, All time), lay the birds out without names if that shows more.
   function layout(job, pack) {
+    var out = layoutOnce(job, pack, job.labels);
+    var short = missed(out);
+    if (!short || !job.labels) return out;
+    var bare = layoutOnce(job, pack, false);
+    return missed(bare) < short ? bare : out;
+  }
+  function missed(out) {
+    return out.tiles.filter(function (t) { return t.x < -1000; }).length;
+  }
+  function layoutOnce(job, pack, labels) {
     pack = pack || (job.packer === 'old' ? maskPackRef : maskPack);
     var W = job.W, H = job.H;
     stats = { passes: 0, tests: 0, plans: 0, aborted: 0 };
@@ -1581,7 +1593,7 @@
       if (!m) throw new Error('mask ' + t.maskId + ' was not sent');
       return { i: i, maskId: t.maskId, slug: t.maskId, mask: m, name: t.name, fullW: t.fullW, fullH: t.fullH };
     });
-    assignLabels(tiles, job.labels);
+    assignLabels(tiles, labels);
     var placed = pack(tiles, W, H, job.xBias, job.yBias, job.pad, true);
     // Scale-to-fit: iterate shrink + repack until every tile lands on
     // screen. Capped at 10 iterations - by then the linear scale is ~0.5 of
@@ -1603,7 +1615,7 @@
         scale = Math.min(scale, sx, sy);
       }
       tiles.forEach(function (t) { t.fullW *= scale; t.fullH *= scale; });
-      assignLabels(tiles, job.labels);   // font tracks the new tile widths
+      assignLabels(tiles, labels);   // font tracks the new tile widths
       placed = pack(tiles, W, H, job.xBias, job.yBias, job.pad, iter < 9);
       b = clusterBounds(placed);
     }

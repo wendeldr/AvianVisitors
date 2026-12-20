@@ -253,7 +253,7 @@
   .pick-toggle, .pick-long { display: none; }
   /* Too narrow for three rows of buttons side by side: one row of dropdowns.
      The same buttons become each one's list. */
-  @media (max-width: 900px) {
+  @media (max-width: 900px), (max-width: 1000px) and (max-height: 500px) {
     .top, body.menu-on .top {
       gap: 8px;
       padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
@@ -379,7 +379,7 @@
   }
   .kind-pick button:hover, .kind-pick button[aria-current="true"] { color: var(--ink); }
   body.educator-scoped .kind-pick { display: none; }
-  @media (max-width: 900px) {
+  @media (max-width: 900px), (max-width: 1000px) and (max-height: 500px) {
     .kind-pick { right: max(12px, env(safe-area-inset-right, 0px)); }
     .kind-pick button { letter-spacing: .1em; }
   }
@@ -387,7 +387,7 @@
   /* The bottom buttons sit in a strip of their own: the page ends above it,
      so nothing scrolls behind them. */
   :root { --strip-pad: 10px; --strip: calc(40px + 2 * var(--strip-pad) + env(safe-area-inset-bottom, 0px)); }
-  @media (max-width: 900px) {
+  @media (max-width: 900px), (max-width: 1000px) and (max-height: 500px) {
     :root { --strip-pad: 8px; --strip: calc(34px + 2 * var(--strip-pad) + env(safe-area-inset-bottom, 0px)); }
   }
   body:not(.display-mode):not(.admin-on) .views { margin-bottom: var(--strip); }
@@ -398,6 +398,38 @@
   }
   body:not(.display-mode) .slider, body:not(.display-mode) .kind-pick {
     bottom: calc(var(--strip-pad) + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* A phone held sideways: little height, and a camera cutout at one side. The
+     title shares the dropdowns' row, and the pages line up with the buttons. */
+  @media (max-width: 1000px) and (max-height: 500px) and (orientation: landscape) {
+    .top, body.menu-on .top { grid-template-columns: auto auto auto; justify-content: start; gap: 6px; }
+    .static-head, .stage.is-compact .static-head {
+      padding: 24px max(18px, env(safe-area-inset-right, 0px)) 8px max(18px, env(safe-area-inset-left, 0px));
+      justify-items: end;
+    }
+    body.menu-on .static-head { padding-right: calc(max(18px, env(safe-area-inset-right, 0px)) + 84px); }
+    .static-head h1, .stage.is-compact .static-head h1 { font-size: 25px; letter-spacing: .06em; white-space: nowrap; }
+    .stage .static-head[data-view="2"] { padding-top: 14px; padding-bottom: 4px; }
+    .atlas-order { justify-self: end; margin: 0 -8px 0 0; }
+    body:has(.stage.is-compact):not(.admin-on) .top { opacity: 1; transform: none; visibility: visible; }
+    .view#v0, .view#v1, .view#v2 {
+      padding-left: max(16px, env(safe-area-inset-left, 0px));
+      padding-right: max(16px, env(safe-area-inset-right, 0px));
+    }
+    /* The calendar opens beside the date, month at the left and days at the
+       right, so a whole month shows at once. */
+    .stats-calendar[id] {
+      top: -2px; right: calc(100% + 8px); width: 352px; padding: 8px 12px;
+      display: grid; grid-template-columns: 112px 1fr; grid-template-rows: auto 1fr auto; column-gap: 14px;
+    }
+    .stats-calendar-head { grid-area: 1 / 1 / 3 / 2; align-self: start; grid-template-columns: 1fr 1fr; justify-items: center; gap: 6px 0; margin: 4px 0 0; }
+    .stats-calendar-head > span { grid-area: 1 / 1 / 2 / 3; }
+    .stats-calendar-head button { grid-row: 2; width: 44px; height: 36px; }
+    .stats-calendar-week { grid-area: 1 / 2; }
+    .stats-calendar-days { grid-area: 2 / 2 / 4 / 3; gap: 0 2px; }
+    .stats-calendar-days span, .stats-calendar-days button { height: 27px; }
+    .stats-calendar-foot { grid-area: 3 / 1; margin: 0; }
   }
 
   /* Shared sliding pill - JS animates transform and width to the
@@ -1555,6 +1587,8 @@
   }
   .ov-box small { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 7px; }
   .ov-box small i { font-style: normal; }
+  .ov-box small.wraps { flex-direction: column; }
+  .ov-box small.wraps i { display: none; }
   .ov-card { margin-top: 14px; padding: 16px 20px 14px; }
   .ov-legend { display: flex; gap: 16px; }
   .ov-legend span::before { content: ""; display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; background: currentColor; }
@@ -2377,21 +2411,21 @@ body.postcard-open { overflow: hidden; }
 }
 .postcard-recordings .rec-row.expanded .rec-spectro { height: 142px; margin: 1px 0 13px; opacity: 1; }
 .postcard-recordings .rec-spectro canvas {
-  position: absolute; z-index: 0; inset: 0 0 30px;
-  display: block; width: 100%; height: calc(100% - 30px);
+  position: absolute; z-index: 0; inset: 0 0 var(--rec-bar, 30px);
+  display: block; width: 100%; height: calc(100% - var(--rec-bar, 30px));
   image-rendering: auto; opacity: 0;
 }
 .postcard-recordings .rec-spectro canvas.ready { opacity: 1; }
 .postcard-recordings .rec-spectro img,
 .postcard-recordings .rec-spectro .rec-spectro-image {
-  position: absolute; z-index: 0; inset: 0 0 30px;
-  display: block; width: 100%; height: calc(100% - 30px);
+  position: absolute; z-index: 0; inset: 0 0 var(--rec-bar, 30px);
+  display: block; width: 100%; height: calc(100% - var(--rec-bar, 30px));
   object-fit: cover;
   object-position: 50% 60%;
   background: var(--card-panel);
 }
 .postcard-recordings .rec-spectro-loading {
-  position: absolute; inset: 0 0 30px; z-index: 1;
+  position: absolute; inset: 0 0 var(--rec-bar, 30px); z-index: 1;
   display: grid; place-items: center;
   color: var(--card-muted);
   font: 500 8px/1 ui-monospace, Menlo, monospace;
@@ -2399,7 +2433,7 @@ body.postcard-open { overflow: hidden; }
   pointer-events: none;
 }
 .postcard-recordings .rec-spectro .rec-spectro-played {
-  position: absolute; z-index: 2; inset: 0 auto 30px 0;
+  position: absolute; z-index: 2; inset: 0 auto var(--rec-bar, 30px) 0;
   width: 0;
   background: color-mix(in srgb, var(--card-ink) 5%, transparent);
   pointer-events: none;
@@ -2408,7 +2442,7 @@ body.postcard-open { overflow: hidden; }
   background: color-mix(in srgb, var(--card-ink) 5%, transparent);
 }
 .postcard-recordings .rec-loop-region {
-  position: absolute; z-index: 3; top: 0; bottom: 30px;
+  position: absolute; z-index: 3; top: 0; bottom: var(--rec-bar, 30px);
   width: 25%; left: 0;
   border-inline: 1px solid color-mix(in srgb, var(--card-ink) 46%, transparent);
   background: color-mix(in srgb, var(--card-ink) 4.5%, transparent);
@@ -2416,7 +2450,7 @@ body.postcard-open { overflow: hidden; }
 }
 .postcard-recordings .rec-spectro[data-loop] .rec-loop-region { opacity: 1; }
 .postcard-recordings .rec-spectro .rec-spectro-cursor {
-  position: absolute; z-index: 4; top: 10px; bottom: 30px; left: 0;
+  position: absolute; z-index: 4; top: 10px; bottom: var(--rec-bar, 30px); left: 0;
   width: 1px; height: auto;
   background: var(--card-ink); border-radius: 0; box-shadow: none;
   transform: translateX(-50%);
@@ -2432,7 +2466,7 @@ body.postcard-open { overflow: hidden; }
   transform: translateX(-50%);
 }
 .postcard-recordings .rec-spectro .rec-spectro-scrub {
-  position: absolute; z-index: 5; inset: 0 0 30px;
+  position: absolute; z-index: 5; inset: 0 0 var(--rec-bar, 30px);
   cursor: ew-resize;
   touch-action: pan-y;
 }
@@ -2442,7 +2476,7 @@ body.postcard-open { overflow: hidden; }
 }
 .postcard-recordings .rec-loop-handle {
   display: none;
-  position: absolute; z-index: 6; top: 0; bottom: 30px;
+  position: absolute; z-index: 6; top: 0; bottom: var(--rec-bar, 30px);
   width: 16px; padding: 0;
   border: 0; background: transparent;
   color: var(--card-ink); cursor: col-resize;
@@ -2469,7 +2503,7 @@ body.postcard-open { overflow: hidden; }
 }
 .postcard-recordings .rec-player-controls {
   position: absolute; z-index: 7; inset: auto 0 0;
-  height: 30px; padding: 0 6px;
+  height: var(--rec-bar, 30px); padding: 0 6px;
   display: grid; grid-template-columns: 24px auto minmax(0, 1fr) auto;
   align-items: center; gap: 7px;
   border-top: 1px solid var(--card-rule);
@@ -2578,7 +2612,7 @@ body.postcard-open { overflow: hidden; }
 .postcard-generate[hidden] { display: none; }
 .postcard-generate:disabled { cursor: default; opacity: .58; }
 
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) {
   #postcard-modal {
     --drawer-drag-y: 0px;
     --drawer-bottom-bleed: 5px;
@@ -2696,7 +2730,11 @@ body.postcard-open { overflow: hidden; }
   .postcard-links { right: 8px; gap: 3px; }
   .postcard-links a { padding-inline: 4px; letter-spacing: 0; }
 }
-@media (max-width: 860px) and (max-height: 520px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) {
+  /* The bird stands above the buttons, not behind them. */
+  .postcard-bird-frame #modalImg { padding-top: 20px; padding-bottom: 50px; }
+}
+@media (max-width: 860px) and (max-height: 520px), (max-width: 1000px) and (max-height: 500px) {
   .postcard-sheet {
     grid-template-rows: clamp(64px, 18dvh, 104px) minmax(0, 1fr);
   }
@@ -2846,10 +2884,10 @@ body.postcard-open { overflow: hidden; }
     box-shadow: inset 0 1px 0 rgba(26,22,18,0.07);
   }
   .bird-card .chip {
-    flex: 0 0 auto;
+    flex: 1 1 auto; justify-content: center; position: relative;
     background: var(--paper-2);
     border: 0; color: var(--ink);
-    padding: 5px 9px;
+    padding: 5px 7px;
     border-radius: 4px;
     font: 9.5px/1 ui-monospace, Menlo, monospace;
     letter-spacing: 0.10em;
@@ -2870,6 +2908,12 @@ body.postcard-open { overflow: hidden; }
   .bird-card .chip svg { width: 10px; height: 10px; display: block; }
   .bird-card .chip.play { padding-left: 7px; }
   .bird-card .chip.ext::after { content: '↗'; opacity: 0.6; font-size: 11px; }
+  /* Narrower cards: all four fit inside without the arrows. */
+  @media (max-width: 1400px) {
+    .bird-card .actions { gap: 4px; }
+    .bird-card .chip { padding: 6px 4px; letter-spacing: 0; gap: 3px; }
+    .bird-card .chip.ext::after { display: none; }
+  }
 
   /* Selected card highlight - matches the page-slider and time-window
      pill aesthetic: the active element is a slightly *brighter* paper
@@ -3742,7 +3786,7 @@ body.postcard-open { overflow: hidden; }
     .educator-live .live-audio[data-state="streaming"] + .live-spectro { height: 150px; }
   }
   /* Same width as the top dropdowns, so a sideways phone matches. */
-  @media (max-width: 900px) {
+  @media (max-width: 900px), (max-width: 1000px) and (max-height: 500px) {
     /* Slider track bottom nav: tuck closer to bottom edge */
     .slider { left: max(12px, env(safe-area-inset-left, 0px)); bottom: 14px; min-height: 34px; padding: 3px; }
     .slider button {
@@ -4880,7 +4924,7 @@ body.av-local #dd-items  { display: block; }
 .postcard-when .when-axis i:nth-child(3) { left: 50%; }
 .postcard-when .when-axis i:nth-child(4) { left: 75%; }
 .postcard-when .when-axis i:nth-child(5) { left: 100%; transform: translateX(-100%); }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) {
   .postcard-sheet:has(.postcard-when[open]) {
     grid-template-rows: clamp(130px, calc(50dvh - 144px), 350px) minmax(0, 1fr);
   }
@@ -4977,7 +5021,7 @@ body.av-local #dd-items  { display: block; }
 }
 .postcard-close:active { transform: scale(.94); }
 
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) {
   .postcard-sheet {
     width: min(740px, calc(100vw - 20px));
     height: calc(100dvh - 12px + var(--drawer-bottom-bleed));
@@ -5031,7 +5075,7 @@ body.av-local #dd-items  { display: block; }
   }
   .postcard-identity { flex: 0 0 auto; min-height: 0; }
 }
-@media (max-width: 860px) and (max-height: 520px) {
+@media (max-width: 860px) and (max-height: 520px), (max-width: 1000px) and (max-height: 500px) {
   .postcard-visual { height: clamp(120px, 52dvh, 220px); }
   .postcard-title { padding-block: 6px 4px; }
   .postcard-identity { flex: 0 0 auto; min-height: 0; }
@@ -5043,6 +5087,30 @@ body.av-local #dd-items  { display: block; }
 
 /* Wide screens: the popout is sized to the window less 72px, so the space
    around it has to be 36px a side or the grid pushes it off-centre. */
-@media (min-width: 861px) {
+@media (min-width: 1001px), (min-width: 861px) and (min-height: 501px) {
   #postcard-modal { padding: 36px; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+}
+
+/* Fingers need more room than a mouse. Most of it is invisible: the button
+   looks the same and answers a little outside its edge. */
+@media (pointer: coarse) {
+  .bird-card .chip::before,
+  .stats-date-nav > button::before,
+  .postcard-pose-toggle button::before,
+  .postcard-links a::before { content: ""; position: absolute; inset: -11px -2px; }
+  .stats-date-nav > button, .postcard-pose-toggle button, .postcard-links a { position: relative; }
+  .stats-date-nav > button::before { inset: -10px -1px; }
+  #statsDatePrev::before { left: -16px; }
+  #statsDateNext::before { right: -14px; }
+  .postcard-pose-toggle button::before { inset: -9px 0; }
+  .postcard-links a::before { inset: -8px -2px; }
+  .postcard-recordings .rec-spectro { --rec-bar: 42px; }
+  .postcard-recordings .rec-row.expanded .rec-spectro { height: 154px; }
+  .postcard-recordings .rec-player-controls { grid-template-columns: 40px auto minmax(0, 1fr) auto; }
+  .postcard-recordings .rec-player-toggle { width: 40px; height: 40px; }
+  .postcard-recordings .rec-player-toggle svg { width: 14px; height: 14px; }
+  .postcard-recordings .rec-volume input { height: 40px; }
+  .postcard-recordings .rec-volume input::-webkit-slider-runnable-track { height: 40px; }
+  .postcard-recordings .rec-volume input::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: 12px; }
+  .postcard-recordings .rec-loop-toggle { height: 36px; padding: 0 9px; font-size: 8px; }
 }

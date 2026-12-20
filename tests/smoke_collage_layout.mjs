@@ -72,6 +72,14 @@ assert.deepEqual(L.layout({ W: 800, H: 600, xBias: 2.1, yBias: 1, pad: 3, labels
   assert.equal(a.overlapPx, 0, 'and still overlaps nothing');
   assert.ok(out.stats.aborted > 0, 'retryable passes stop at the first bird that does not fit');
 }
+// A phone held sideways: names give way before any bird does.
+{
+  const tight = job(50, 740, 150), out = L.layout(tight);
+  assert.equal(audit(tight, out).missing, 0, 'every bird is shown sideways');
+  assert.ok(out.tiles.every(t => !t.labelRows), 'without names, which would have cost some of them');
+  const roomy = job(8, 740, 190);
+  assert.ok(L.layout(roomy).tiles.every(t => t.labelRows), 'a few birds keep their names');
+}
 // A new width epoch throws away plans made from the old widths.
 {
   const j = job(6, 900, 700); j.emEpoch = 1; j.em = {};

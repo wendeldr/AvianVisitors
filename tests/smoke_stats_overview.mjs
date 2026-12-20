@@ -17,7 +17,7 @@ const page = vm.createContext({
 });
 vm.runInContext(cut('  function usualBarSlots(', '  // Lined up with the daily rows'), page);
 vm.runInContext(cut('  function whenShade(', '  function renderWhenHeard('), page);
-vm.runInContext(cut('  function statsSort(', '  function renderOverview()'), page);
+vm.runInContext(cut('  function statsSort(', '  // Two stations on one line'), page);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 // One detection is one detection wherever it falls, midnight included.
