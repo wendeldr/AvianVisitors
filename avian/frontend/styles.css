@@ -74,7 +74,7 @@
   }
   .static-head {
     flex: 0 0 auto;
-    padding: 84px 32px 22px;
+    padding: 84px 32px 10px;
     text-align: center; position: relative; z-index: 5;
     transform: translateZ(0);
     transition: padding 440ms cubic-bezier(.22,1,.36,1),
@@ -108,7 +108,7 @@
     transform: translateY(-18px);
   }
   @media (max-width: 700px) {
-    .static-head { padding: 96px 18px 22px; }
+    .static-head { padding: 96px 18px 10px; }
     /* Keep the folded title on its own row beneath the fixed controls.
        Its top edge derives directly from the control geometry rather than
        the collapsed subtitle's inline line box. */
@@ -215,15 +215,8 @@
      spacious to thumb-tight without losing legibility. */
   @media (max-width: 700px) {
     .top { top: 12px; padding: 0 12px; }
-    .top .window-pick { padding: 3px; }
-    .top .window-pick button {
-      font-size: 8.5px; padding: 6px 10px; letter-spacing: 0.12em;
-    }
     .menu-btn { font-size: 9px; padding: 0 11px; letter-spacing: 0.14em; }
     .return-to-atlas { top: 10px; left: 10px; padding: 0 10px; font-size: 8.5px; }
-  }
-  @media (max-width: 420px) {
-    .top .window-pick button { font-size: 8px; padding: 5px 7px; letter-spacing: 0.08em; }
   }
 
   /* Time on the left, station in the middle, art style on the right. The outer
@@ -255,16 +248,55 @@
   /* The folded title sits beneath the line of controls, not behind it. */
   .stage.is-compact .static-head { padding: 70px 32px 12px; }
   .stage.is-compact .static-head h1 { transform: none; }
-  /* Too narrow for one line: stack the three, art style first. */
+  /* Wide: the three button rows. Narrow: each is a dropdown, see below. */
+  .top-pick { display: contents; }
+  .pick-toggle, .pick-long { display: none; }
+  /* Too narrow for three rows of buttons side by side: one row of dropdowns.
+     The same buttons become each one's list. */
   @media (max-width: 900px) {
     .top, body.menu-on .top {
-      grid-template-columns: 1fr; justify-items: center; gap: 8px; padding: 0 12px;
+      gap: 8px;
+      padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
     }
-    .top #winPick, body.menu-on .top #winPick, .top #placePick, .top #artPick { grid-column: 1; justify-self: center; margin: 0; }
-    .top #artPick { grid-row: 1; }
-    .top #winPick { grid-row: 2; }
-    .top #placePick { grid-row: 3; }
-    .static-head { padding-top: 168px; }
+    .top-pick { display: block; position: relative; }
+    .top-pick:nth-child(1) { grid-column: 1; justify-self: start; }
+    .top-pick:nth-child(2) { grid-column: 2; }
+    .top-pick:nth-child(3) { grid-column: 3; justify-self: end; }
+    .top-pick:has(> .window-pick[hidden]),
+    body.educator-scoped .top-pick:not(:has(> #artPick)) { display: none; }
+    body.admin-on .top-pick { visibility: hidden; }
+    .pick-toggle {
+      display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box;
+      min-height: 34px; padding: 0 13px; border: 0; border-radius: 999px; cursor: pointer;
+      background: var(--pill); color: var(--ink); box-shadow: var(--raised);
+      font: 10px/1 ui-monospace, Menlo, monospace; letter-spacing: .1em;
+      text-transform: uppercase; white-space: nowrap;
+    }
+    .pick-toggle > i {
+      width: 5px; height: 5px; margin-top: -3px; box-sizing: border-box;
+      border: solid var(--ink-soft); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+    }
+    .pick-toggle[aria-expanded="true"] > i { margin-top: 3px; transform: rotate(225deg); }
+    .pick-toggle:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 2px; }
+    .top .top-pick .window-pick {
+      display: none; position: absolute; top: calc(100% + 8px); left: 0; margin: 0;
+      flex-direction: column; align-items: stretch; padding: 5px; border-radius: 16px;
+      background: var(--paper); box-shadow: 0 8px 26px rgba(26,22,18,.2), var(--edge);
+    }
+    .top .top-pick[data-open] .window-pick { display: flex; }
+    .top .top-pick:nth-child(2) .window-pick { left: 50%; transform: translateX(-50%); }
+    .top .top-pick:nth-child(3) .window-pick { left: auto; right: 0; }
+    .top-pick .seg-pill { display: none; }
+    .top .top-pick .window-pick button {
+      min-height: 42px; padding: 0 18px; border-radius: 11px; white-space: nowrap; text-align: left;
+      font-size: 13px; letter-spacing: .02em; text-transform: none;
+    }
+    .top .top-pick .window-pick button[aria-current="true"] { background: var(--paper-2); font-weight: 700; }
+    .window-pick .pick-short { display: none; }
+    .window-pick .pick-long { display: inline; }
+    .static-head { padding-top: 72px; }
+    /* The menu button, when shown, keeps the right-hand corner. */
+    body.menu-on .top { grid-template-columns: auto auto auto; justify-content: start; gap: 6px; }
     /* Once the page scrolls, the controls step aside for the birds. */
     .top { transition: opacity 200ms ease, transform 260ms cubic-bezier(.22,1,.36,1), visibility 0s; }
     body:has(.stage.is-compact):not(.admin-on) .top {
@@ -273,9 +305,11 @@
     .stage.is-compact .static-head { padding: 20px 18px 14px; }
   }
   @media (max-width: 700px) {
-    .top .window-pick { min-height: 32px; }
-    .top .window-pick button { font-size: 10px; padding: 8px 13px; letter-spacing: .1em; }
-    .static-head { padding-top: 138px; }
+    .static-head { padding-top: 60px; }
+  }
+
+  @media (max-width: 420px) {
+    body.menu-on .pick-toggle { padding: 0 8px; gap: 5px; font-size: 9px; letter-spacing: .02em; }
   }
 
   /* Atlas sort choices live in the title bar, so birds scroll below them and
@@ -303,7 +337,7 @@
   }
   .sort-row button:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; }
   @media (max-width: 1100px) {
-    .atlas-order { grid-area: 2 / 1; justify-self: center; margin: 4px 0 -12px; }
+    .atlas-order { grid-area: 2 / 1; justify-self: center; margin: 4px 0 0; }
   }
   @media (max-width: 360px) {
     .sort-row { font-size: 10px; }
@@ -312,7 +346,7 @@
 
   /* ============ Bottom slider - recessed track, raised active pill ============ */
   .slider {
-    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    position: fixed; bottom: 28px; left: 28px;
     display: flex; align-items: center; gap: 0; padding: 4px; z-index: 30;
     min-height: 40px; box-sizing: border-box;
     background: var(--paper-2); border-radius: 999px;
@@ -330,7 +364,7 @@
   .slider button[aria-current="true"] { color: var(--ink); }
 
   /* Birds / Other - bottom right, same recessed track as the view slider.
-     On phones it sits just above the slider so the two never overlap. */
+     The slider is at the left, so both share one row on every screen. */
   .kind-pick {
     position: fixed; right: 28px; bottom: 28px; z-index: 30;
     display: inline-flex; align-items: center; gap: 0; padding: 4px;
@@ -346,8 +380,24 @@
   .kind-pick button:hover, .kind-pick button[aria-current="true"] { color: var(--ink); }
   body.educator-scoped .kind-pick { display: none; }
   @media (max-width: 900px) {
-    .kind-pick { right: 12px; bottom: calc(28px + 40px + 10px + env(safe-area-inset-bottom, 0px)); min-height: 34px; }
-    .kind-pick button { padding: 8px 12px; letter-spacing: .1em; }
+    .kind-pick { right: max(12px, env(safe-area-inset-right, 0px)); }
+    .kind-pick button { letter-spacing: .1em; }
+  }
+
+  /* The bottom buttons sit in a strip of their own: the page ends above it,
+     so nothing scrolls behind them. */
+  :root { --strip-pad: 10px; --strip: calc(40px + 2 * var(--strip-pad) + env(safe-area-inset-bottom, 0px)); }
+  @media (max-width: 900px) {
+    :root { --strip-pad: 8px; --strip: calc(34px + 2 * var(--strip-pad) + env(safe-area-inset-bottom, 0px)); }
+  }
+  body:not(.display-mode):not(.admin-on) .views { margin-bottom: var(--strip); }
+  body:not(.display-mode):not(.admin-on) #views > .view { padding-bottom: 18px; }
+  body:not(.display-mode):not(.admin-on) .stage::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: var(--strip); z-index: 23;
+    background: var(--paper); box-shadow: 0 -1px 0 color-mix(in srgb, var(--ink) 12%, transparent);
+  }
+  body:not(.display-mode) .slider, body:not(.display-mode) .kind-pick {
+    bottom: calc(var(--strip-pad) + env(safe-area-inset-bottom, 0px));
   }
 
   /* Shared sliding pill - JS animates transform and width to the
@@ -3586,7 +3636,7 @@ body.postcard-open { overflow: hidden; }
     opacity: 0; transform: translateY(-16px); pointer-events: none;
   }
   body.display-mode:not(.admin-on):not(.display-bottom-visible) #slider {
-    opacity: 0; transform: translate(-50%, 16px); pointer-events: none;
+    opacity: 0; transform: translateY(16px); pointer-events: none;
   }
   /* Widened live audio still shares the page with the saved ledger at small
      desktop widths. Compact only the ledger metadata before the panes stack. */
@@ -3690,12 +3740,24 @@ body.postcard-open { overflow: hidden; }
     .educator-counts-head { grid-column: 3; grid-row: 1; }
     .educator-stat { font-size: 9px; }
     .educator-live .live-audio[data-state="streaming"] + .live-spectro { height: 150px; }
+  }
+  /* Same width as the top dropdowns, so a sideways phone matches. */
+  @media (max-width: 900px) {
     /* Slider track bottom nav: tuck closer to bottom edge */
-    .slider { bottom: 14px; min-height: 34px; padding: 3px; }
+    .slider { left: max(12px, env(safe-area-inset-left, 0px)); bottom: 14px; min-height: 34px; padding: 3px; }
     .slider button {
       display: inline-flex; align-items: center; justify-content: center;
       min-height: 28px; font-size: 9.5px; padding: 0 11px;
     }
+    .kind-pick { bottom: 14px; min-height: 34px; padding: 3px; }
+    .kind-pick button {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 28px; font-size: 9.5px; padding: 0 11px;
+    }
+    body.admin-on .kind-pick { visibility: hidden; }
+  }
+  @media (max-width: 359px) {
+    .slider button, .kind-pick button { padding: 0 8px; letter-spacing: .06em; }
   }
   @media (max-width: 384px) {
     .educator-table-head { display: none; }
@@ -4651,7 +4713,7 @@ body.av-local #dd-items  { display: block; }
     transform: none;
   }
   body.display-mode:not(.admin-on):not(.display-bottom-visible) #slider {
-    transform: translateX(-50%);
+    transform: none;
   }
 }
 #postcard-modal[data-atlas-source="classic"] .postcard-identity {

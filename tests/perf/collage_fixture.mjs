@@ -11,7 +11,7 @@ const read = n => JSON.parse(fs.readFileSync(DIR + '/' + n + '.json', 'utf8'));
 const slugify = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 function tuning(n) {
   return {
-    packingBudgetFrac: n <= 4 ? 0.46 : n <= 12 ? 0.40 : n <= 24 ? 0.34 : 0.28,
+    packingBudgetFrac: n <= 4 ? 0.60 : n <= 12 ? 0.52 : n <= 24 ? 0.44 : 0.36,
     countExp: 0.65,
     minTileAreaFrac: n <= 8 ? 0.0100 : n <= 20 ? 0.0075 : 0.0055,
     ellipseAspectBias: 2.1,

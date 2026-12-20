@@ -45,6 +45,14 @@
     var pill = container.querySelector('.seg-pill');
     var active = container.querySelector('button[aria-current="true"]');
     if (!pill || !active) return;
+    // On narrow screens the top pickers are dropdowns; their face shows the choice.
+    var face = container.previousElementSibling;
+    if (face && face.classList && face.classList.contains('pick-toggle')) {
+      var long = active.querySelector('.pick-long');
+      face.querySelector('.pick-now').innerHTML = active.innerHTML;
+      face.setAttribute('data-place', active.getAttribute('data-place') || '');
+      face.setAttribute('aria-label', face.getAttribute('data-name') + ': ' + (long || active).textContent.trim());
+    }
     // offsetLeft is relative to the container (we set position:relative on it).
     pill.style.width = active.offsetWidth + 'px';
     pill.style.transform = 'translateX(' + active.offsetLeft + 'px)';
@@ -87,6 +95,57 @@
       btns[(cur + 1) % btns.length].click();
     }, true);
   }
+
+  // ---- Top dropdowns (narrow screens) ----
+  // One open at a time. A tap outside only closes the list: it does not also
+  // press whatever was underneath.
+  (function () {
+    var picks = [].slice.call(document.querySelectorAll('.top-pick'));
+    var swallow = false;
+    function openPick() { return picks.filter(function (p) { return p.hasAttribute('data-open'); })[0]; }
+    function show(pick) {
+      picks.forEach(function (p) {
+        p.toggleAttribute('data-open', p === pick);
+        p.querySelector('.pick-toggle').setAttribute('aria-expanded', p === pick ? 'true' : 'false');
+      });
+    }
+    picks.forEach(function (pick) {
+      var toggle = pick.querySelector('.pick-toggle');
+      toggle.addEventListener('click', function () { show(pick.hasAttribute('data-open') ? null : pick); });
+      // Runs before the picker's own handlers, which treat a press on the
+      // lit half of a two-way switch, or on its edge, as "the other one".
+      pick.addEventListener('click', function (ev) {
+        if (!pick.hasAttribute('data-open') || toggle.contains(ev.target)) return;
+        var choice = ev.target.closest('button');
+        if (!choice) { ev.stopPropagation(); return; }
+        if (choice.getAttribute('aria-current') === 'true' && choice.hasAttribute('data-art')) ev.stopPropagation();
+        show(null);
+        toggle.focus({ preventScroll: true });
+      }, true);
+    });
+    document.addEventListener('pointerdown', function (ev) {
+      swallow = false;
+      if (!openPick() || ev.target.closest('.top-pick')) return;
+      show(null);
+      swallow = true;
+    }, true);
+    document.addEventListener('click', function (ev) {
+      if (!swallow) return;
+      swallow = false;
+      ev.preventDefault();
+      ev.stopPropagation();
+    }, true);
+    document.addEventListener('keydown', function (ev) {
+      var pick = openPick();
+      if (ev.key !== 'Escape' || !pick) return;
+      ev.stopPropagation();
+      show(null);
+      pick.querySelector('.pick-toggle').focus();
+    }, true);
+    document.addEventListener('focusin', function (ev) {
+      if (openPick() && !ev.target.closest('.top-pick')) show(null);
+    });
+  })();
 
   // ---- Slider ----
   var views = document.getElementById('views');
@@ -1224,6 +1283,7 @@
     syncPill(slider); syncPill(winPick);
     syncArtPick();
     if (placePick) syncPill(placePick);
+    if (kindPick) syncPill(kindPick);
     var cp = document.getElementById('chartPick');
     if (cp) syncPill(cp);
   }
@@ -1767,10 +1827,10 @@
       // breathing room (and more headroom for packing efficiency).
       // Steps down as species count grows so a busy plate doesn't
       // try to claim the entire viewport.
-      packingBudgetFrac: n <= 4 ? 0.46 :
-        n <= 12 ? 0.40 :
-          n <= 24 ? 0.34 :
-            0.28,
+      packingBudgetFrac: n <= 4 ? 0.60 :
+        n <= 12 ? 0.52 :
+          n <= 24 ? 0.44 :
+            0.36,
       // Count -> area exponent. ~0.65 keeps the visual hierarchy
       // legible (n=400 reads ~5× bigger than n=30) without the
       // loudest bird drowning everything else.

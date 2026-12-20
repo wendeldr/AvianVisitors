@@ -14,7 +14,7 @@
 function systemTheme(){try{return window.matchMedia&&window.matchMedia(q).matches?'dark':'light';}catch(e){return'light';}}
 function preference(){try{var v=localStorage.getItem('bird:theme:v2');if(v==='auto'||v==='light'||v==='dark')return v;var old=localStorage.getItem('bird:theme');return old==='light'||old==='dark'?old:'auto';}catch(e){return'auto';}}
 var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemTheme());})();</script>
-  <link rel="stylesheet" href="./styles.css?v=r222">
+  <link rel="stylesheet" href="./styles.css?v=r229">
   <link rel="stylesheet" href="./bundles.css?v=r3">
   <link rel="stylesheet" href="./stamps.css?v=r356">
   <link rel="stylesheet" href="./stamp-batch-root.css?v=r254">
@@ -40,24 +40,33 @@ var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme
   educators
 </a>
 <header class="top">
+  <div class="top-pick">
+    <button class="pick-toggle" type="button" data-name="Time range" aria-label="Time range" aria-expanded="false" aria-controls="winPick"><span class="pick-now"></span><i aria-hidden="true"></i></button>
   <div class="window-pick" id="winPick" role="tablist">
     <i class="seg-pill" aria-hidden="true"></i>
-    <button data-h="1"   type="button">1H</button>
-    <button data-h="12"  type="button">12H</button>
-    <button data-h="24"  type="button" aria-current="true">24H</button>
-    <button data-h="168" type="button">7D</button>
-    <button data-h="1000000" type="button">ALL</button>
+    <button data-h="1"   type="button"><span class="pick-short">1H</span><span class="pick-long">Last hour</span></button>
+    <button data-h="12"  type="button"><span class="pick-short">12H</span><span class="pick-long">Last 12 hours</span></button>
+    <button data-h="24"  type="button" aria-current="true"><span class="pick-short">24H</span><span class="pick-long">Last 24 hours</span></button>
+    <button data-h="168" type="button"><span class="pick-short">7D</span><span class="pick-long">Last 7 days</span></button>
+    <button data-h="1000000" type="button"><span class="pick-short">ALL</span><span class="pick-long">All time</span></button>
   </div>
+  </div>
+  <div class="top-pick">
+    <button class="pick-toggle" type="button" data-name="Station" aria-label="Station" aria-expanded="false" aria-controls="placePick"><span class="pick-now"></span><i aria-hidden="true"></i></button>
   <div class="window-pick" id="placePick" role="group" aria-label="Station">
     <i class="seg-pill" aria-hidden="true"></i>
     <button data-place="vevay" type="button"><b class="place-dot" aria-hidden="true"></b>Vevay</button>
     <button data-place="milford" type="button"><b class="place-dot" aria-hidden="true"></b>Milford</button>
     <button data-place="all" type="button" aria-current="true"><b class="place-dot" aria-hidden="true"></b>Both</button>
   </div>
+  </div>
+  <div class="top-pick">
+    <button class="pick-toggle" type="button" data-name="Bird art style" aria-label="Bird art style" aria-expanded="false" aria-controls="artPick"><span class="pick-now"></span><i aria-hidden="true"></i></button>
   <div class="window-pick" id="artPick" role="group" aria-label="Bird art style">
     <i class="seg-pill" aria-hidden="true"></i>
     <button data-art="harper" type="button" title="Charley Harper style" aria-label="Charley Harper style" aria-current="true">Harper</button>
     <button data-art="woodblock" type="button" title="Japanese Woodblock" aria-label="Japanese Woodblock">Woodblock</button>
+  </div>
   </div>
 </header>
 <div class="kind-pick" id="kindPick" role="group" aria-label="Birds or other sounds">
@@ -437,6 +446,6 @@ var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme
 <script src="./stamp-batch-c.js?v=r235"></script>
 <script src="./collage-layout.js?v=r1"></script>
 <script src="./bundle-ui.js?v=r13"></script>
-<script src="./apt.js?v=r285"></script>
+<script src="./apt.js?v=r290"></script>
 </body>
 </html>

@@ -24,7 +24,7 @@ function blob(w, h) {
 const NAMES = ['Wren', 'Tufted Titmouse', 'Red-bellied Woodpecker', 'Crow', 'Northern Cardinal', 'Black-capped Chickadee', 'Owl'];
 let nextId = 1;
 function job(n, W, H, labels = true, spread = 0.6) {
-  const budget = W * H * (n <= 4 ? 0.46 : n <= 12 ? 0.40 : n <= 24 ? 0.34 : 0.28);
+  const budget = W * H * (n <= 4 ? 0.60 : n <= 12 ? 0.52 : n <= 24 ? 0.44 : 0.36);
   const scores = Array.from({ length: n }, (_, i) => Math.pow(spread, i) * 100 + 1);
   const sum = scores.reduce((a, b) => a + b, 0);
   const tiles = scores.map((s, i) => {
