@@ -6210,7 +6210,7 @@
     atlasCardAudio = null;
     atlasCardAudioButton = null;
     if (audio) {
-      try { audio.pause(); } catch (e) { }
+      releaseClip(audio);
       stopLouder();
     }
     if (btn) {
@@ -10085,7 +10085,7 @@
     audioRelease(stopModalAudio);
     stopCursorLoop();
     modalAudioToken += 1;
-    if (modalAudio) { try { modalAudio.pause(); } catch (e) { } modalAudio = null; stopLouder(); }
+    if (modalAudio) { var finished = modalAudio; modalAudio = null; releaseClip(finished); stopLouder(); }
     if (modalRecBtn) {
       var prevRow = modalRow();
       if (prevRow) {
@@ -14741,19 +14741,37 @@
   }
   function stopLouder() {
     if (!louder) return;
-    louder.nodes.forEach(function (node) { try { node.disconnect(); } catch (e) { } });
+    var old = louder;
     louder = null;
+    old.nodes.forEach(function (node) { try { node.disconnect(); } catch (e) { } });
+    try { old.ctx.close().catch(function () { }); } catch (e) { }
   }
+  // Let go of a finished clip's file, so an iPhone does not keep a player open
+  // for every clip heard since the page loaded.
+  function releaseClip(audio) {
+    try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch (e) { }
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && louder) louder.stale = true;
+  });
   // Called from the tap that starts a clip, which is when browsers allow sound.
   // If Web Audio is not available the clip simply plays at its saved level.
+  // Safari can leave a context silent while still calling it running, so each
+  // clip gets its own instead of sharing one for as long as the page is open.
   function playLouder(audio, key) {
-    var ctx = getSpecCtx();
-    if (!ctx || !ctx.createMediaElementSource) return;
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!C || !C.prototype.createMediaElementSource) return;
     // Otherwise an iPhone's silent switch would mute clips it used to play.
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { }
     if (louder && louder.audio !== audio) stopLouder();
-    if (!louder) louder = { audio: audio, key: key, nodes: [], settle: function () { }, level: function () { } };
-    var mine = louder;
+    if (!louder) {
+      try { louder = { audio: audio, key: key, ctx: new C(), stale: false, nodes: [], settle: function () { }, level: function () { } }; }
+      catch (e) { return; }
+    }
+    var mine = louder, ctx = mine.ctx;
+    ctx.onstatechange = function () {
+      if (mine.nodes.length && ctx.state !== 'running') mine.stale = true;
+    };
     function connect() {
       if (louder !== mine || mine.nodes.length || ctx.state !== 'running') return;
       var source;
@@ -15202,6 +15220,15 @@
         pauseModalAudio();
         return;
       }
+    }
+    if (modalRow() === row && modalAudio && louder && louder.stale) {
+      // The sound may be dead after a call, a lock or another app. Load the
+      // clip again and carry on from the same spot.
+      var spot = row.dataset.pendingSeek;
+      stopModalAudio();
+      setRecordingPosition(row, +spot || 0);
+    }
+    if (modalRow() === row && modalAudio) {
       var resumedBounds = loopBounds(row);
       if (row.dataset.loopEnabled === 'true' && modalAudio.duration) {
         var resumedPct = modalAudio.currentTime / modalAudio.duration;

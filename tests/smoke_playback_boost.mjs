@@ -29,8 +29,10 @@ const playerEnd = apt.indexOf('  // Minimal in-place Cooley-Tukey', end);
 assert.ok(playerEnd > end);
 const gains = [];
 const node = () => ({ connect(to) { return to; }, disconnect() {}, frequency: {}, Q: {}, threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} });
-const ctx = {
-  state: 'running', currentTime: 0, destination: {},
+const contexts = [];
+function Context() { contexts.push(this); }
+Context.prototype = {
+  state: 'running', close() { this.closed = true; return Promise.resolve(); }, currentTime: 0, destination: {},
   createMediaElementSource: node, createBiquadFilter: node, createDynamicsCompressor: node,
   createGain() {
     const param = { value: 1, setTargetAtTime(value) { this.value = value; } };
@@ -38,7 +40,9 @@ const ctx = {
     return { ...node(), gain: param };
   },
 };
-const player = { navigator: {}, getSpecCtx: () => ctx, _decodedCache: {} };
+const listeners = {};
+const document = { hidden: false, addEventListener(name, run) { listeners[name] = run; } };
+const player = { navigator: {}, document, window: { AudioContext: Context }, _decodedCache: {} };
 vm.runInNewContext(apt.slice(start, playerEnd), player);
 player.playLouder({}, 'a');
 player.setPlaybackVolume(-6);
@@ -53,6 +57,22 @@ player.playLouder({}, 'b');
 near(gains[1].value, 11.25);
 player.setPlaybackVolume(0);
 near(gains[1].value, 2);
+
+// Each clip has its own sound context and the last one is closed. After a
+// trip to another app the context is not trusted again.
+assert.equal(contexts.length, 2);
+assert.ok(contexts[0].closed && !contexts[1].closed);
+assert.equal(player.louder.stale, false);
+document.hidden = true;
+listeners.visibilitychange();
+assert.equal(player.louder.stale, true);
+player.playLouder({}, 'c');
+assert.equal(player.louder.stale, false);
+contexts[2].state = 'interrupted';
+contexts[2].onstatechange();
+assert.equal(player.louder.stale, true);
+player.stopLouder();
+assert.ok(contexts.every((context) => context.closed));
 
 // Every clip starts out repeating from start to end.
 assert.match(apt, /data-loop-enabled="true" data-loop-initialized="true" data-loop-start="0" data-loop-end="1"/);

@@ -433,6 +433,7 @@ const raceContext = {
   audioClaim() { raceClaims += 1; },
   playLouder() {},
   stopLouder() {},
+  releaseClip(audio) { audio.pause(); },
   audioRelease() { raceReleases += 1; },
   setTimeout() { return 1; },
 };
@@ -508,6 +509,7 @@ const audioContext = {
   atlasCardAudioButton: audioButton,
   audioRelease() { releases += 1; },
   stopLouder() {},
+  releaseClip(audio) { audio.pause(); },
   setTimeout() { return 1; },
 };
 vm.createContext(audioContext);
