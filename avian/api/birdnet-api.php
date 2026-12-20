@@ -12,6 +12,7 @@
 //   timeseries  - &days=N: daily detection counts per species
 //   firstseen   - every species' earliest detection
 //   calendar    - detection totals by calendar date
+//   overview    - the stats page: one window or &date, counted per station
 //
 // Where stations.json lists other stations, &place=<name>|all picks whose
 // detections to read; without it, this station's own (see stations.php).
@@ -112,18 +113,44 @@ function stationSunTimes(SQLite3 $db, string $confPath): ?array {
     $out = [];
     for ($i = 0; $i < 8; $i++) {
         $day = date('Y-m-d', strtotime($today . ' 12:00:00 UTC') - $i * 86400);
-        $noon = (int)(one($db, "SELECT strftime('%s', :d || ' 12:00:00', 'utc') AS s", [':d' => $day])['s'] ?? 0);
-        if ($noon <= 0) continue;
-        $offset = strtotime($day . ' 12:00:00 UTC') - $noon;
-        $sun = date_sun_info($noon, $coords[0], $coords[1]);
-        $times = [];
-        foreach (['civil_twilight_begin', 'sunrise', 'sunset', 'civil_twilight_end'] as $key) {
-            $ts = $sun[$key] ?? null;
-            $times[] = is_int($ts) ? (int)floor(((($ts + $offset) % 86400) + 86400) % 86400 / 60) : null;
-        }
-        $out[$day] = $times;
+        $times = sunTimesOn($db, $coords, $day);
+        if ($times !== null) $out[$day] = $times;
     }
     return $out;
+}
+
+function sunTimesOn(SQLite3 $db, array $coords, string $day): ?array {
+    $noon = (int)(one($db, "SELECT strftime('%s', :d || ' 12:00:00', 'utc') AS s", [':d' => $day])['s'] ?? 0);
+    if ($noon <= 0) return null;
+    $offset = strtotime($day . ' 12:00:00 UTC') - $noon;
+    $sun = date_sun_info($noon, $coords[0], $coords[1]);
+    $times = [];
+    foreach (['civil_twilight_begin', 'sunrise', 'sunset', 'civil_twilight_end'] as $key) {
+        $ts = $sun[$key] ?? null;
+        $times[] = is_int($ts) ? (int)floor(((($ts + $offset) % 86400) + 86400) % 86400 / 60) : null;
+    }
+    return $times;
+}
+
+// Average dawn, sunrise, sunset and dusk over a span of days and every
+// station shown. A long span is sampled rather than worked out day by day.
+function averageSunTimes(SQLite3 $db, array $places, string $from, string $to): ?array {
+    $start = strtotime($from . ' 12:00:00 UTC');
+    $end = strtotime($to . ' 12:00:00 UTC');
+    if ($start === false || $end === false || $start > $end) return null;
+    $step = max(1, (int)ceil((($end - $start) / 86400 + 1) / 24)) * 86400;
+    $seen = [[], [], [], []];
+    foreach ($places as $place) {
+        $coords = stationCoords($place['conf']);
+        if ($coords === null) continue;
+        for ($at = $end; $at >= $start; $at -= $step) {
+            foreach (sunTimesOn($db, $coords, gmdate('Y-m-d', $at)) ?? [] as $i => $minute) {
+                if ($minute !== null) $seen[$i][] = $minute;
+            }
+        }
+    }
+    if (!$seen[1]) return null;
+    return array_map(fn($m) => $m ? (int)round(array_sum($m) / count($m)) : null, $seen);
 }
 
 // When in the day a bird has been around lately, for the popout's "Usually
@@ -721,6 +748,69 @@ switch ($action) {
             'range_start_slot' => $rangeStart,
             'range_end_slot' => $rangeEnd,
             'as_of'    => date('c'),
+        ]);
+        break;
+    }
+
+    case 'overview': {
+        // Everything the stats page draws, for the picked window or one
+        // &date. Counts stay split by station; a row's station is the block
+        // its detection_id falls in (see avian_place_rows_sql).
+        $hours = max(1, min(1000000, (int)($_GET['hours'] ?? 24)));
+        $ctx = dateContext($db, $educatorScope);
+        if (isset($_GET['date'])) {
+            $window = [
+                'where' => "Date = :day AND DATETIME(Date||' '||Time) <= DATETIME(:anchor)",
+                'bind' => [':day' => $ctx['date'], ':anchor' => $ctx['anchor']],
+                'window_start' => $ctx['date'] . ' 00:00:00',
+            ];
+            $maxDays = 1;
+        } else {
+            $window = recentWindow($db, $hours, $ctx, $RESET_AT_MIDNIGHT, $educatorScope !== null);
+            $maxDays = max(1, intdiv($hours, 24));
+        }
+        $stations = avian_stations();
+        $names = $stations === null ? ['']
+            : (count($places) > 1 ? array_merge([$stations['home']], $stations['mirrors'])
+            : [$places[0]['home'] ? $stations['home'] : (string)$_GET['place']]);
+        $src = 'detection_id/1000000000000';
+        $from = "FROM detections WHERE {$window['where']}";
+        $minutes = $days = array_fill_keys($names, []);
+        $species = [];
+        foreach (rows($db, "SELECT $src AS src, COUNT(DISTINCT Date) AS n, MIN(Date) AS first $from GROUP BY src", $window['bind']) as $r) {
+            // Days this station was listening, so a late start does not flatten its average.
+            $days[$names[(int)$r['src']]] = min($maxDays, (int)$r['n']);
+            $firstDay = min($firstDay ?? $r['first'], $r['first']);
+        }
+        foreach (rows($db, "SELECT $src AS src, CAST(substr(Time,1,2) AS INT)*60 + CAST(substr(Time,4,2) AS INT) AS m, "
+            . "COUNT(*) AS n $from GROUP BY src, m ORDER BY m", $window['bind']) as $r) {
+            $minutes[$names[(int)$r['src']]][] = [(int)$r['m'], (int)$r['n']];
+        }
+        foreach (rows($db, "SELECT $src AS src, Sci_Name AS sci, MAX(Com_Name) AS com, CAST(substr(Time,1,2) AS INT) AS h, "
+            . "COUNT(*) AS n $from GROUP BY src, sci, h", $window['bind']) as $r) {
+            $name = $names[(int)$r['src']];
+            $species[$r['sci']] ??= ['sci' => $r['sci'], 'com' => $r['com'], 'hours' => [], 'first' => []];
+            $species[$r['sci']]['hours'][$name] ??= array_fill(0, 24, 0);
+            if ((int)$r['h'] < 24) $species[$r['sci']]['hours'][$name][(int)$r['h']] = (int)$r['n'];
+        }
+        foreach (rows($db, "SELECT $src AS src, Sci_Name AS sci, MIN(Date||' '||Time) AS first FROM detections GROUP BY src, sci") as $r) {
+            if (isset($species[$r['sci']])) $species[$r['sci']]['first'][$names[(int)$r['src']]] = $r['first'];
+        }
+        birdnetRespond($db, $educatorScope, [
+            'hours' => $hours,
+            'date' => isset($_GET['date']) ? $ctx['date'] : null,
+            'station_date' => $ctx['today'],
+            'window_start' => $window['window_start'],
+            'stations' => $names,
+            'days' => array_map(fn($n) => $n ?: 0, $days),
+            'minutes' => $minutes,
+            'species' => array_values($species),
+            // One calendar day that is still running ends at this minute.
+            'until' => isset($_GET['date']) && $ctx['is_today']
+                ? (int)substr($ctx['anchor'], 11, 2) * 60 + (int)substr($ctx['anchor'], 14, 2) : null,
+            'sun' => averageSunTimes($db, $places, $window['window_start'] !== null
+                ? substr($window['window_start'], 0, 10) : ($firstDay ?? $ctx['date']), $ctx['date']),
+            'as_of' => date('c'),
         ]);
         break;
     }

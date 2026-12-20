@@ -165,7 +165,7 @@ def test_place_picks_whose_birds_are_shown(site):
     assert birds(site, place='all') == {CARDINAL[0]: 2, WREN[0]: 1}
     assert json.loads(site('birdnet-api', action='recent')[1])['places'] == {
         'home': 'milford', 'available': ['milford', 'vevay']}
-    for action in ('stats', 'recent', 'rhythm', 'hourly', 'timeseries', 'firstseen', 'calendar'):
+    for action in ('stats', 'recent', 'rhythm', 'hourly', 'timeseries', 'firstseen', 'calendar', 'overview'):
         for place in ('vevay', 'all'):
             status, body = site('birdnet-api', action=action, place=place, hours=1000000)
             assert status == 200 and 'error' not in json.loads(body), (action, place, body)
@@ -199,3 +199,31 @@ def test_usual_times_count_days_per_slot_from_recent_months(vevay, site, tmp_pat
     usual = json.loads(site('birdnet-api', action='species', sci=WREN[0], place='vevay')[1])['usual']
     assert usual['days'] == 3
     assert {slot: n for slot, n in enumerate(usual['slots']) if n} == {0: 1, 84: 2, 87: 1}
+
+
+def test_overview_keeps_each_stations_counts_apart(vevay, site, tmp_path):
+    site.enable()
+    day = lambda ago: time.strftime('%Y-%m-%d', time.localtime(time.time() - ago * 86400))
+    for ago, clock in ((1, '07:10:00'), (1, '07:40:00'), (2, '07:10:00')):
+        add(vevay, WREN, clock, clip=False, date=day(ago))
+    sync(vevay, tmp_path / 'stations/vevay')
+    (tmp_path / 'stations/vevay/station.conf').write_text('LATITUDE=38.75\nLONGITUDE=-85.07\n')
+    get = lambda **query: json.loads(site('birdnet-api', action='overview', **query)[1])
+
+    both = get(place='all', hours=1000000)
+    assert both['stations'] == ['milford', 'vevay']
+    assert both['days'] == {'milford': 1, 'vevay': 3}
+    birds = {bird['sci']: bird for bird in both['species']}
+    assert {name: sum(hours) for name, hours in birds[CARDINAL[0]]['hours'].items()} == {'milford': 1, 'vevay': 1}
+    assert list(birds[WREN[0]]['hours']) == ['vevay'] and birds[WREN[0]]['hours']['vevay'][7] == 3
+    assert birds[WREN[0]]['first'] == {'vevay': day(2) + ' 07:10:00'}
+    assert [430, 2] in both['minutes']['vevay'] and len(both['minutes']['milford']) == 1
+    dawn, rise, sunset, dusk = both['sun']
+    assert dawn < rise < sunset < dusk
+    assert '38.75' not in json.dumps(both), 'coordinates stay on the station'
+
+    one = get(place='all', date=day(1))
+    assert one['days'] == {'milford': 0, 'vevay': 1} and one['until'] is None
+    assert [bird['sci'] for bird in one['species']] == [WREN[0]]
+    assert get(place='vevay')['stations'] == ['vevay'] and get(place='milford')['stations'] == ['milford']
+    assert site('birdnet-api', action='overview', date='2020-13-01')[0] == 400

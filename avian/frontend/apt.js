@@ -195,7 +195,10 @@
     // Replay the view's entrance animation on switch (collage bloom,
     // stats left-to-right, atlas row-by-row).
     if (i === 0) playCollageEntrance(back ? RETURN_SPREAD : 0);
-    else if (i === 1) playStatsEntrance(back ? RETURN_LEAD : STATS_LEAD, back ? RETURN_SPREAD : 0);
+    else if (i === 1) {
+      playStatsEntrance(back ? RETURN_LEAD : STATS_LEAD, back ? RETURN_SPREAD : 0);
+      if (typeof refreshOverview === 'function') refreshOverview();
+    }
     else if (i === 2) playAtlasEntrance(back ? RETURN_LEAD : SWITCH_LEAD, back ? RETURN_SPREAD : 0);
   }
   btns.forEach(function (b) { b.addEventListener('click', function () { go(+b.dataset.i); }); });
@@ -1180,14 +1183,15 @@
   winBtns.forEach(function (b) {
     b.setAttribute('aria-current', (+b.dataset.h === currentHours) ? 'true' : 'false');
   });
+  function setWindowHours(hours) {
+    currentHours = hours;
+    writeLS('bird:window', String(hours));
+    winBtns.forEach(function (x) { x.setAttribute('aria-current', +x.dataset.h === hours ? 'true' : 'false'); });
+    syncPill(winPick);
+  }
   winBtns.forEach(function (b) {
-    b.addEventListener('click', function () {
-      winBtns.forEach(function (x) { x.setAttribute('aria-current', x === b ? 'true' : 'false'); });
-      currentHours = +b.dataset.h;
-      writeLS('bird:window', String(currentHours));
-      syncPill(winPick);
-      // Actual data refresh is wired below via refreshRecent().
-    });
+    // Actual data refresh is wired below via refreshRecent().
+    b.addEventListener('click', function () { setWindowHours(+b.dataset.h); });
   });
 
   // Initial pill placement (after layout settles) + on resize.
@@ -2197,6 +2201,13 @@
     collagePending(false);
   }
 
+  // True when a bird on screen has only its name: its picture failed to load.
+  function collagePictureFailed() {
+    return collagePlaced.some(function (t) {
+      var img = t.el && t.el.firstChild;
+      return !img || (img.complete && !img.naturalWidth);
+    });
+  }
   function renderCollage(items, animate) {
     var seq = ++collageSeq;
     collage.removeAttribute('data-frame-token');
@@ -2250,10 +2261,7 @@
     // A picture that failed to load is the exception: that is worth a fresh
     // commit, which asks for it again.
     if (collageShown && collageShown.key === req.key && collageShown.look === req.look && collagePlaced.length &&
-      !collagePlaced.some(function (t) {
-        var img = t.el && t.el.firstChild;
-        return !img || (img.complete && !img.naturalWidth);
-      })) {
+      !collagePictureFailed()) {
       collagePerf.same++;
       collageNote(req, 'unchanged');
       collagePending(false);
@@ -2698,6 +2706,7 @@
     rhythm: null,       // ./avian/api/birdnet-api.php?action=rhythm (selected pulse + prior-period average)
     hourly: null,       // ./avian/api/birdnet-api.php?action=hourly (species-by-hour ledger, one day)
     calendar: null,     // ./avian/api/birdnet-api.php?action=calendar (dates with detections)
+    overview: null,     // ./avian/api/birdnet-api.php?action=overview (the stats page, per station)
   };
 
   // Derived chart arrays, backfilled so 30 buckets always exist.
@@ -3273,14 +3282,17 @@
     var next = document.getElementById('statsDateNext');
     if (!nav || !label || !next) return;
     var isAll = currentHours >= 1000000 && !educatorScopeId();
-    nav.hidden = !isAll;
-    if (!isAll) {
+    // The new page can look back at one day from any window; the older one only from ALL.
+    var fresh = typeof newStatsOn === 'function' && newStatsOn();
+    nav.hidden = !isAll && !fresh;
+    if (nav.hidden) {
       closeStatsCalendar(false);
       return;
     }
     var date = statsDateOnScreen();
     var today = stationToday();
-    label.textContent = date === today && !hourlyDate ? 'today' : shortStatsDate(date);
+    label.textContent = fresh ? (hourlyDate ? (date === today ? 'Today' : shortStatsDate(date)) : 'Pick a day')
+      : date === today && !hourlyDate ? 'today' : shortStatsDate(date);
     label.setAttribute('aria-label', 'Choose stats date, ' + (date === today ? 'today' : shortStatsDate(date)));
     next.disabled = !hourlyDate || date >= today;
   }
@@ -3294,12 +3306,18 @@
     return isoLocalDate(d);
   }
   function chooseStatsDate(date, returnFocus) {
-    if (currentHours < 1000000 || !date || date > stationToday()) return;
+    var fresh = typeof newStatsOn === 'function' && newStatsOn();
+    if ((currentHours < 1000000 && !fresh) || !date || date > stationToday()) return;
     hourlyExpanded = false;
-    hourlyDate = date >= stationToday() ? null : date;
+    hourlyDate = date >= stationToday() && !fresh ? null : date;
     updateStatsDateNav();
     closeStatsCalendar(!!returnFocus);
-    refreshStatsContext(true);
+    if (!fresh) { refreshStatsContext(true); return; }
+    // A picked day is 24 hours long, so the time buttons say so too.
+    var synced = currentHours === 24;
+    if (!synced) setWindowHours(24);
+    refreshOverview();
+    if (!synced) refreshStatsContext(true, refreshRecent(true).shared);
   }
 
   var statsCalendarMonth = null;
@@ -3654,6 +3672,229 @@
     wireToggleAdvance(chartPickEl);
     setChart(readLS('bird:chart', 'timeline'), false);
   }
+
+  // ---- Stats page ----
+  // Everything comes from one request, counted per station. Each browser can
+  // go back to the older page in Settings; saved listening periods always use it.
+  var STATS_STYLE_KEY = 'bird:statsStyle:v1';
+  var STATS_TOP = 16;
+  var overviewSeq = 0, overviewDrawn = '';
+  var statsShowAll = { when: false, versus: false };
+  function newStatsOn() {
+    return readLS(STATS_STYLE_KEY, 'new') !== 'classic' && !educatorScopeId();
+  }
+  function syncStatsStyle() {
+    var fresh = document.getElementById('statsNew');
+    var classic = document.getElementById('statsGrid');
+    var nav = document.getElementById('statsDateNav');
+    if (!fresh || !classic) return;
+    var on = newStatsOn();
+    if (fresh.hidden === on || classic.hidden !== on || (nav && nav.parentNode !== (on ? fresh : classic))) {
+      fresh.hidden = !on;
+      classic.hidden = on;
+      // Both pages share the one date picker.
+      if (nav) (on ? fresh : classic).insertBefore(nav, (on ? fresh : classic).firstChild);
+    }
+    updateStatsDateNav();
+  }
+  function statsSort(chart) { return readLS('bird:statsSort:' + chart, 'count'); }
+  function stationName(name) { return name ? name.charAt(0).toUpperCase() + name.slice(1) : ''; }
+  // Same order as the station buttons, whichever Pi is serving the page.
+  function stationOrder(names) {
+    var order = ['vevay', 'milford'];
+    return names.slice().sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
+  }
+  function hourName(h) { return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); }
+  function sumOf(list) { return list.reduce(function (a, b) { return a + b; }, 0); }
+  // Smooth curve through the day: every detection adds its own small hill at
+  // the minute it was heard. Detections per hour of an average day, every five
+  // minutes; midnight joins up, so a late call still counts just after 12 AM.
+  function rhythmCurve(minutes, days, width) {
+    var out = [];
+    for (var at = 0; at <= 1440; at += 5) {
+      var sum = 0;
+      minutes.forEach(function (m) {
+        var gap = Math.abs(at - m[0]);
+        gap = Math.min(gap, 1440 - gap) / width;
+        if (gap < 4) sum += m[1] * Math.exp(-gap * gap / 2);
+      });
+      out.push(sum * 60 / (width * Math.sqrt(2 * Math.PI)) / Math.max(1, days));
+    }
+    return out;
+  }
+  function overviewBirds(data) {
+    return data.species.map(function (bird) {
+      var counts = {}, total = 0, first = '';
+      data.stations.forEach(function (name) {
+        counts[name] = sumOf(bird.hours[name] || []);
+        total += counts[name];
+        var at = bird.first[name];
+        if (at && (!first || at < first)) first = at;
+      });
+      return { sci: bird.sci, com: bird.com || bird.sci, hours: bird.hours, firsts: bird.first, first: first, counts: counts, total: total };
+    });
+  }
+  function sortBirds(birds, sort) {
+    return birds.slice().sort(function (a, b) {
+      if (sort === 'alpha') return a.com.localeCompare(b.com);
+      if (sort === 'life') return b.first.localeCompare(a.first) || a.com.localeCompare(b.com);
+      return b.total - a.total || a.com.localeCompare(b.com);
+    });
+  }
+  function overviewBoxes(data, birds) {
+    var since = data.window_start || '';
+    function figures(names) {
+      var hours = new Array(24).fill(0);
+      var species = 0, fresh = 0;
+      birds.forEach(function (bird) {
+        var heard = names.filter(function (name) { return bird.counts[name]; });
+        if (!heard.length) return;
+        species++;
+        // New to everything being counted here, not just to one of the two.
+        var firsts = names.map(function (name) { return bird.firsts[name]; }).filter(Boolean).sort();
+        if (firsts[0] >= since) fresh++;
+        heard.forEach(function (name) { bird.hours[name].forEach(function (n, h) { hours[h] += n; }); });
+      });
+      var top = Math.max.apply(null, hours);
+      return [fmtN(sumOf(hours)), fmtN(species), fmtN(fresh), top ? hourName(hours.indexOf(top)) : '\u2013'];
+    }
+    var all = figures(data.stations);
+    var split = data.stations.length > 1
+      ? stationOrder(data.stations).map(function (name) { return { name: name, figures: figures([name]) }; }) : [];
+    return ['Detections', 'Species', 'New species', 'Busiest hour'].map(function (label, i) {
+      return '<div class="ov-box"><span class="ov-label">' + label + '</span><b>' + all[i] + '</b>'
+        + (split.length ? '<small>' + split.map(function (part) {
+          return '<span data-station="' + part.name + '">' + stationName(part.name) + ' ' + part.figures[i] + '</span>';
+        }).join('<i>&middot;</i>') + '</small>' : '') + '</div>';
+    }).join('');
+  }
+  var DAY_AXIS = '<div class="ov-axis" aria-hidden="true"><i>12 AM</i><i>6 AM</i><i>Noon</i><i>6 PM</i><i>12 AM</i></div>';
+  function overviewRhythm(data) {
+    var width = (usualBarSlots(readLS(USUAL_BAR_KEY, USUAL_BAR_DEFAULT)) || 4) * 5;
+    var curves = stationOrder(data.stations).map(function (name) {
+      var curve = rhythmCurve(data.minutes[name] || [], data.days[name], width);
+      // A day still running is drawn up to now.
+      return { name: name, curve: data.until === null ? curve : curve.slice(0, Math.floor(data.until / 5) + 1) };
+    });
+    var top = Math.max.apply(null, curves.map(function (c) { return Math.max.apply(null, c.curve.concat(0)); })) || 1;
+    return '<svg class="ov-curve" viewBox="0 0 288 100" preserveAspectRatio="none" aria-hidden="true">'
+      + '<path class="ov-rule" d="M0 33H288M0 66H288M0 99.5H288"/>'
+      + curves.map(function (c) {
+        return '<path data-station="' + c.name + '" d="' + c.curve.map(function (v, i) {
+          return (i ? 'L' : 'M') + i + ' ' + (99 - v / top * 95).toFixed(2);
+        }).join('') + '"/>';
+      }).join('') + '</svg>' + DAY_AXIS;
+  }
+  function overviewWhen(data, birds) {
+    var shade = whenShade(data.sun, 'var(--ink)');
+    var names = stationOrder(data.stations);
+    return DAY_AXIS + '<ol class="ov-birds">' + birds.map(function (bird) {
+      var here = names.filter(function (name) { return bird.counts[name]; });
+      var top = Math.max.apply(null, here.map(function (name) { return Math.max.apply(null, bird.hours[name]); }));
+      var art = tablesReady && !DIMS[slugify(bird.sci)] ? './nest-eggs.webp' : defaultCutoutSrc(bird.sci, 1, SKETCH_VERSION, bird.com);
+      return '<li data-sci="' + escHtml(bird.sci) + '"><img loading="lazy" decoding="async" src="' + escHtml(art) + '" alt="">'
+        + '<span class="ov-name">' + escHtml(bird.com) + '</span><div class="ov-lanes"><div class="ov-night"' + shade + '></div>'
+        + here.map(function (name) {
+          return '<div class="ov-lane" data-station="' + name + '">' + (names.length > 1 ? '<small>' + stationName(name) + '</small>' : '')
+            + bird.hours[name].map(function (n, h) {
+              // Area, not width, follows the count.
+              return n ? '<i style="left:' + ((h + 0.5) / 24 * 100).toFixed(2) + '%;--size:' + Math.sqrt(n / top).toFixed(3) + '"></i>' : '';
+            }).join('') + '</div>';
+        }).join('') + '</div></li>';
+    }).join('') + '</ol>';
+  }
+  function overviewVersus(data, birds) {
+    var names = stationOrder(data.stations);
+    var top = Math.max.apply(null, birds.map(function (bird) {
+      return Math.max(bird.counts[names[0]], bird.counts[names[1]]);
+    }).concat(1));
+    function side(bird, name) {
+      var n = bird.counts[name];
+      return '<span class="ov-bar" data-station="' + name + '">' + (n ? '<i style="--size:' + (n / top).toFixed(4) + '"></i>' : '')
+        + '<small>' + (n ? fmtN(n) : '&ndash;') + '</small></span>';
+    }
+    return '<div class="ov-sides" aria-hidden="true"><span data-station="' + names[0] + '">&larr; ' + stationName(names[0])
+      + '</span><span></span><span data-station="' + names[1] + '">' + stationName(names[1]) + ' &rarr;</span></div><ol class="ov-versus">'
+      + birds.map(function (bird) {
+        return '<li data-sci="' + escHtml(bird.sci) + '">' + side(bird, names[0])
+          + '<span class="ov-name">' + escHtml(bird.com) + '</span>' + side(bird, names[1]) + '</li>';
+      }).join('') + '</ol>';
+  }
+  function renderOverview() {
+    var data = DATA.overview;
+    var note = document.getElementById('ovNote');
+    var body = document.getElementById('ovBody');
+    if (!note || !body || !data) return;
+    var birds = overviewBirds(data);
+    note.hidden = !!birds.length;
+    body.hidden = !birds.length;
+    if (!birds.length) { note.textContent = EMPTY_WINDOW_COPY; return; }
+    document.getElementById('ovBoxes').innerHTML = overviewBoxes(data, birds);
+    document.getElementById('ovRhythmTitle').textContent = data.date && data.date !== data.station_date
+      ? 'Rhythm on ' + shortStatsDate(data.date)
+      : (!data.date && data.hours > 24 ? 'Rhythm of an average day' : 'Today\u2019s rhythm');
+    var two = data.stations.length > 1;
+    document.getElementById('ovLegend').innerHTML = two ? stationOrder(data.stations).map(function (name) {
+      return '<span data-station="' + name + '">' + stationName(name) + '</span>';
+    }).join('') : '';
+    document.getElementById('ovRhythm').innerHTML = overviewRhythm(data);
+    document.getElementById('ovVersusSection').hidden = !two;
+    if (two) document.getElementById('ovVersusTitle').textContent = stationOrder(data.stations).map(stationName).join(' vs ');
+    [['when', 'ovWhen', overviewWhen], ['versus', 'ovVersus', overviewVersus]].forEach(function (part) {
+      var chart = part[0], sort = statsSort(chart);
+      if (chart === 'versus' && !two) return;
+      var list = sortBirds(birds, sort);
+      document.getElementById(part[1]).innerHTML = part[2](data, statsShowAll[chart] ? list : list.slice(0, STATS_TOP));
+      document.querySelectorAll('[data-stats-sort="' + chart + '"] button').forEach(function (button) {
+        button.setAttribute('aria-current', button.dataset.sort === sort ? 'true' : 'false');
+      });
+      var more = document.querySelector('[data-stats-more="' + chart + '"]');
+      more.hidden = list.length <= STATS_TOP;
+      more.textContent = statsShowAll[chart] ? 'Show fewer' : 'Show all ' + list.length;
+      more.setAttribute('aria-expanded', statsShowAll[chart] ? 'true' : 'false');
+    });
+  }
+  function refreshOverview() {
+    if (!newStatsOn()) return Promise.resolve();
+    var seq = ++overviewSeq;
+    var asked = JSON.stringify([currentHours, hourlyDate, currentPlace, speciesKind]);
+    return fetchJson(birdApiUrl('overview', hourlyDate ? { date: hourlyDate } : { hours: currentHours })).then(function (data) {
+      if (seq !== overviewSeq || asked !== JSON.stringify([currentHours, hourlyDate, currentPlace, speciesKind])) return;
+      DATA.overview = data;
+      var drawn = asked + JSON.stringify(data, function (key, value) { return key === 'as_of' || key === 'window_start' ? undefined : value; });
+      if (drawn !== overviewDrawn) renderOverview();
+      overviewDrawn = drawn;
+      updateStatsDateNav();
+    }).catch(function (error) {
+      console.warn('stats fetch failed', error);
+      if (seq === overviewSeq && !DATA.overview) {
+        document.getElementById('ovBody').hidden = true;
+        document.getElementById('ovNote').hidden = false;
+        document.getElementById('ovNote').textContent = 'Could not load the stats.';
+      }
+    });
+  }
+  (function wireOverview() {
+    var host = document.getElementById('statsNew');
+    if (!host) return;
+    host.addEventListener('click', function (ev) {
+      var sort = ev.target.closest('[data-stats-sort] button');
+      var more = ev.target.closest('[data-stats-more]');
+      if (sort) {
+        writeLS('bird:statsSort:' + sort.parentNode.dataset.statsSort, sort.dataset.sort);
+        renderOverview();
+      } else if (more) {
+        var view = document.getElementById('v1');
+        var was = more.getBoundingClientRect().top;
+        var shut = statsShowAll[more.dataset.statsMore];
+        statsShowAll[more.dataset.statsMore] = !shut;
+        renderOverview();
+        // Closing a long list keeps the button under the finger.
+        if (shut) view.scrollTop += more.getBoundingClientRect().top - was;
+      }
+    });
+    syncStatsStyle();
+  })();
 
   // ---- Atlas: field-guide card grid ----
   // eBird species codes for the bundled Atlas birds. eBird's URL scheme is
@@ -6443,6 +6684,8 @@
     if (educatorScopeBlocked) return Promise.resolve(false);
     var forHours = educatorScopeId() ? 1000000 : currentHours;
     var request = educatorScopeRequest();
+    if (typeof syncStatsStyle === 'function') syncStatsStyle();
+    if (typeof refreshOverview === 'function' && (animate || currentView === 1 || !DATA.overview)) refreshOverview();
     var liveStats = hourlyDate === null || !!educatorScopeId();
     var transactional = educatorDataLoading || !!request.scopeId;
     var calendarNeeded = !DATA.calendar;
@@ -6458,7 +6701,9 @@
         if (typeof noteRecent === 'function') noteRecent(forHours, data);
         if (typeof data.site_name === 'string') applySiteName(data.site_name);
         if (typeof applyPlaces === 'function') applyPlaces(data.places);
-        if (!pollUnchanged('collage', animate, [data.species])) renderCollageFromData(animate);
+        // A failed picture is asked for again even when the birds are the same.
+        if (!pollUnchanged('collage', animate, [data.species])
+          || (typeof collagePictureFailed === 'function' && collagePictureFailed())) renderCollageFromData(animate);
       }
       return data;
     });
@@ -6585,8 +6830,9 @@
   // animate=true so the collage blooms (the silent poll passes nothing).
   winBtns.forEach(function (b) {
     b.addEventListener('click', function () {
-      if (currentHours < 1000000) hourlyDate = null;
+      if (currentHours < 1000000 || newStatsOn()) hourlyDate = null;
       updateStatsDateNav();
+      refreshOverview();
       // One request for the range's birds, read by both the collage and
       // the stats page.
       refreshStatsContext(true, refreshRecent(true).shared);
@@ -8352,7 +8598,7 @@
   function usualBarRow() {
     return ''
       + '<label class="menu-row settings-text-row">'
-      + '  <div><span class="label">Usually heard bar size</span><span class="hint">hours per bar, .5 is 30 minutes</span></div>'
+      + '  <div><span class="label">Usually heard bar size</span><span class="hint">hours per bar, .5 is 30 minutes. Bigger also smooths the stats rhythm</span></div>'
       + '  <input type="text" inputmode="decimal" class="settings-number" data-usual-bar autocomplete="off"'
       + '    value="' + adminAttr(readLS(USUAL_BAR_KEY, USUAL_BAR_DEFAULT)) + '">'
       + '</label>';
@@ -8365,6 +8611,7 @@
       // Show the size actually used; nonsense goes back to the saved one.
       if (slots) writeLS(USUAL_BAR_KEY, String(+(slots / 12).toFixed(3)));
       input.value = readLS(USUAL_BAR_KEY, USUAL_BAR_DEFAULT);
+      renderOverview();
     });
   }
   function atlasAlwaysAllRow() {
@@ -8375,6 +8622,27 @@
       + '  <button type="button" class="switch" role="switch" aria-label="Always show full atlas"'
       + '    aria-checked="' + (on ? 'true' : 'false') + '" data-atlas-always-all></button>'
       + '</div>';
+  }
+  function statsStyleRow() {
+    return ''
+      + '<div class="menu-row">'
+      + '  <div><span class="label">Classic stats page</span><span class="hint">use the older stats layout</span></div>'
+      + '  <button type="button" class="switch" role="switch" aria-label="Classic stats page"'
+      + '    aria-checked="' + (readLS(STATS_STYLE_KEY, 'new') === 'classic' ? 'true' : 'false') + '" data-stats-classic></button>'
+      + '</div>';
+  }
+  function wireStatsStyle(scope) {
+    var sw = scope.querySelector('[data-stats-classic]');
+    if (!sw) return;
+    sw.addEventListener('click', function () {
+      var classic = sw.getAttribute('aria-checked') !== 'true';
+      sw.setAttribute('aria-checked', classic ? 'true' : 'false');
+      writeLS(STATS_STYLE_KEY, classic ? 'classic' : 'new');
+      hourlyDate = null;
+      syncStatsStyle();
+      refreshOverview();
+      refreshStatsContext(false);
+    });
   }
   function atlasStampsRow() {
     var on = !atlasUsesClassicCards();
@@ -9207,7 +9475,7 @@
   }
   function wireSettingsControls(scope) {
     scope = scope || document;
-    scope.querySelectorAll('.switch:not([data-labels-switch]):not([data-atlas-always-all]):not([data-atlas-stamps]):not([data-lan-auth]):not([data-birdweather-toggle]):not([data-birdweather-audio]):not([data-archive-toggle])').forEach(function (sw) {
+    scope.querySelectorAll('.switch:not([data-labels-switch]):not([data-atlas-always-all]):not([data-atlas-stamps]):not([data-lan-auth]):not([data-birdweather-toggle]):not([data-birdweather-audio]):not([data-archive-toggle]):not([data-stats-classic])').forEach(function (sw) {
       sw.addEventListener('click', function () {
         var on = sw.getAttribute('aria-checked') !== 'true';
         sw.setAttribute('aria-checked', on ? 'true' : 'false');
@@ -9534,10 +9802,11 @@
     }
     return [at(96, 1), at(90.833, 1), at(90.833, -1), at(96, -1)];
   }
-  function whenShade(times) {
+  function whenShade(times, ink) {
     if (!times) return '';
-    var night = 'color-mix(in srgb, var(--card-ink) 8%, transparent)';
-    var dim = 'color-mix(in srgb, var(--card-ink) 4%, transparent)';
+    ink = ink || 'var(--card-ink)';
+    var night = 'color-mix(in srgb, ' + ink + ' 8%, transparent)';
+    var dim = 'color-mix(in srgb, ' + ink + ' 4%, transparent)';
     var pct = function (m, fallback) { return (m == null ? fallback : Math.max(0, Math.min(100, m / 14.4))).toFixed(2) + '%'; };
     var dawn = pct(times[0], 0), rise = pct(times[1], 0), set = pct(times[2], 100), dusk = pct(times[3], 100);
     return ' style="background:linear-gradient(90deg,' + night + ' 0 ' + dawn + ',' + dim + ' ' + dawn + ' ' + rise
@@ -13682,6 +13951,7 @@
           + (window.AVIAN_BUNDLES ? window.AVIAN_BUNDLES.rowMarkup() : '')
           + labelsRow()
           + usualBarRow()
+          + statsStyleRow()
           + atlasAlwaysAllRow()
           + atlasStampsRow()
           + settingsText('SITE_NAME', 'Station name', v.SITE_NAME || 'BirdNET-Pi', 60)
@@ -13776,6 +14046,7 @@
         // render with its final measured metrics.
         wireLabelsPreference(adminBody);
         wireUsualBar(adminBody);
+        wireStatsStyle(adminBody);
         // Atlas-only preference: apply immediately without touching the
         // shared time picker or sending a station settings request.
         var atlasAllSwitch = adminBody.querySelector('[data-atlas-always-all]');
@@ -14323,10 +14594,10 @@
     loadMaintenance();
   }
 
-  // Initial load: if URL has a sci hash, open the modal. A refresh on the
-  // collage stays on the collage, as in syncRouter.
+  // Initial load: if URL has a sci hash, open the modal over whichever page
+  // is showing, as in syncRouter.
   if (readHash() && !educatorScopeBlocked) {
-    if (currentView !== 0) { go(2); highlightAtlas(readHash()); }
+    if (currentView === 2) highlightAtlas(readHash());
     openDetailModal(readHash());
   }
   // Admin overlay routing accepts only exact native admin section names.
@@ -14344,8 +14615,8 @@
     if (adm) { openAdmin(adm); return; }
     closeAdmin();
     if (sci && !educatorScopeBlocked) {
-      // A bird clicked in the collage opens over the collage.
-      if (currentView !== 0) { go(2); highlightAtlas(sci); }
+      // A bird opens over the page it was clicked on.
+      if (currentView === 2) highlightAtlas(sci);
       openDetailModal(sci);
     } else { highlightAtlas(null); closeDetailModal(); }
   }
