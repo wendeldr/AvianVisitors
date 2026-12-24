@@ -717,23 +717,6 @@
     outline-offset: 1px;
   }
   .menu-lock:disabled { opacity: 0.5; cursor: wait; }
-  /* Tiny "built by teddy" attribution - appears under the lock-screen
-     password field. Same monospace
-     micro-type used by .lock-hint so the two contexts read consistent. */
-  .built-by {
-    margin: 14px 4px 0;
-    font: 10px ui-monospace, Menlo, monospace;
-    color: var(--ink-soft);
-    letter-spacing: 0.04em;
-  }
-  .menu-footer .built-by { margin: 0; }
-  .built-by a {
-    color: inherit;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-  .built-by a:hover { color: var(--ink); }
-
   .menu-items { padding: 4px 4px; display: none; }
   .menu-items.show { display: block; }
   .menu-items h3 {

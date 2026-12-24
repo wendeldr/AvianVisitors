@@ -175,8 +175,7 @@ if (is_readable($cuts)) {
 // The base items are in-app overlays. `native: true` tells the FE to
 // route via `#admin=<section>` rather than opening a new window. We
 // deliberately don't link out to BirdNET-Pi's stock pages - those stay
-// reachable at /index.php, and the github link lives in the drawer
-// footer next to "built by teddy".
+// reachable at /index.php.
 $educatorProfile = educator_profile_state();
 $items = [
         ['label' => 'settings', 'href' => '/#admin=settings', 'native' => true, 'dot' => $chroma > 0],

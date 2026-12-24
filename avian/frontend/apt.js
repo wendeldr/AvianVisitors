@@ -8430,9 +8430,8 @@
 
     // Clicking a nav link (settings / system / logs / tools) collapses the
     // menu back into the button - it has opened (or navigated to) its page,
-    // so leaving the drawer open is just clutter. The listen button and the
-    // built-by / GitHub links deliberately DON'T close it (you stay in the
-    // drawer to keep the stream going; those links open a new tab).
+    // so leaving the drawer open is just clutter. The listen button
+    // deliberately DOESN'T close it, so the stream keeps going.
     var menuLinks = items.querySelector('.menu-links');
     if (menuLinks) menuLinks.addEventListener('click', function (ev) {
       if (ev.target.closest('a')) closeDd();
