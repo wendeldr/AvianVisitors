@@ -14,7 +14,7 @@
 function systemTheme(){try{return window.matchMedia&&window.matchMedia(q).matches?'dark':'light';}catch(e){return'light';}}
 function preference(){try{var v=localStorage.getItem('bird:theme:v2');if(v==='auto'||v==='light'||v==='dark')return v;var old=localStorage.getItem('bird:theme');return old==='light'||old==='dark'?old:'auto';}catch(e){return'auto';}}
 var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemTheme());})();</script>
-  <link rel="stylesheet" href="./styles.css?v=r231">
+  <link rel="stylesheet" href="./styles.css?v=r232">
   <link rel="stylesheet" href="./bundles.css?v=r3">
   <link rel="stylesheet" href="./stamps.css?v=r356">
   <link rel="stylesheet" href="./stamp-batch-root.css?v=r254">
@@ -349,17 +349,30 @@ var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme
 
       <details class="postcard-section postcard-recordings" open>
         <summary>
-          <span>Recordings</span>
+          <span>Recent recordings</span>
           <small id="modalRecCount"></small>
         </summary>
         <div class="postcard-section-body">
           <div class="rec-table-head" aria-hidden="true">
-            <span>Last heard</span><span>Confidence</span><span>Date &amp; time</span>
+            <span class="where">Where</span><span class="when">Heard</span><span>Confidence</span><span>Date &amp; time</span>
           </div>
           <ol id="modalRecordings">
             <li class="rec-empty">Loading recordings...</li>
           </ol>
           <div id="modalCorrectionStatus" role="status"></div>
+        </div>
+      </details>
+
+      <details class="postcard-section postcard-recordings" id="modalStrongPanel" open hidden>
+        <summary>
+          <span>Strongest recordings</span>
+          <small id="modalStrongCount"></small>
+        </summary>
+        <div class="postcard-section-body">
+          <div class="rec-table-head" aria-hidden="true">
+            <span class="where">Where</span><span class="when">Heard</span><span>Confidence</span><span>Date &amp; time</span>
+          </div>
+          <ol id="modalStrongest"></ol>
         </div>
       </details>
 
@@ -446,6 +459,6 @@ var p=d.getAttribute('data-theme-lock')||preference();d.setAttribute('data-theme
 <script src="./stamp-batch-c.js?v=r235"></script>
 <script src="./collage-layout.js?v=r2"></script>
 <script src="./bundle-ui.js?v=r13"></script>
-<script src="./apt.js?v=r293"></script>
+<script src="./apt.js?v=r294"></script>
 </body>
 </html>

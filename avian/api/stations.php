@@ -64,6 +64,14 @@ function avian_place_sources(array $query): ?array {
     return is_string($place) && isset($mirrors[$place]) ? [$mirrors[$place]] : null;
 }
 
+/** The station name of each of a request's sources; one empty name on a lone station. */
+function avian_source_names(array $sources): array {
+    $stations = avian_stations();
+    if ($stations === null) return [''];
+    return count($sources) > 1 ? array_merge([$stations['home']], $stations['mirrors'])
+        : [$sources[0]['home'] ? $stations['home'] : (string)$_GET['place']];
+}
+
 /** Attach every source after the first. Call before the read transaction starts. */
 function avian_place_attach(SQLite3 $db, array $sources): void {
     foreach (array_slice($sources, 1) as $index => $source) {

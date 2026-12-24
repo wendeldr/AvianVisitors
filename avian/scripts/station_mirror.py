@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy another station's detections and newest clips onto this one.
+"""Copy another station's detections and its newest and strongest clips onto this one.
 
 The station with the website pulls. The other station only answers: its
 authorized_keys entry runs `station_mirror.py serve` and nothing else, so the
@@ -61,11 +61,12 @@ def day_table(db):
     return {date: mark for date, mark in table.items() if DATE.match(str(date))}
 
 
-def newest_clips(db, by_date, keep):
-    """The newest `keep` clips each species still has on disk, with their spectrograms."""
-    folders, taken, wanted = {}, {}, []
-    for date, sci, name in db.execute("SELECT Date, Sci_Name, File_Name FROM detections ORDER BY Date DESC, Time DESC"):
-        if taken.get(sci, 0) >= keep or not DATE.match(str(date)):
+def best_clips(db, by_date, keep):
+    """Each species' newest `keep` clips still on disk and its strongest `keep`, with their spectrograms."""
+    folders, found = {}, {}
+    for date, sci, name, conf in db.execute(
+            "SELECT Date, Sci_Name, File_Name, Confidence FROM detections ORDER BY Date DESC, Time DESC"):
+        if not DATE.match(str(date)):
             continue
         if date not in folders:
             folders[date] = {}
@@ -80,11 +81,15 @@ def newest_clips(db, by_date, keep):
         path = f"{date}/{folder}/{name}"
         if folder is None or not safe_clip(path):
             continue
-        taken[sci] = taken.get(sci, 0) + 1
-        wanted.append(path)
-        if name + ".png" in folders[date]:
-            wanted.append(path + ".png")
-    return wanted
+        found.setdefault(sci, []).append((float(conf or 0), path, name + ".png" in folders[date]))
+    wanted = {}
+    for clips in found.values():
+        # sorted() is stable, so equally strong clips stay newest first, as the page lists them.
+        for _, path, picture in clips[:keep] + sorted(clips, key=lambda clip: -clip[0])[:keep]:
+            wanted[path] = None
+            if picture:
+                wanted[path + ".png"] = None
+    return list(wanted)
 
 
 def station_info(conf):
@@ -114,7 +119,7 @@ def serve(source, sink, database, by_date, conf):
             elif op == "rows" and DATE.match(ask["date"]):
                 reply(day_rows(db, ask["date"]))
             elif op == "clips":
-                reply(newest_clips(db, by_date, max(0, min(500, int(ask["keep"])))))
+                reply(best_clips(db, by_date, max(0, min(500, int(ask["keep"])))))
             elif op == "get" and safe_clip(ask["path"]):
                 path = by_date / ask["path"]
                 data = None
@@ -229,7 +234,7 @@ def main():
     remote = Remote(["ssh", "-C", "-T", "-i", str(Path.home() / ".ssh/avian_mirror"), "-o", "IdentitiesOnly=yes",
                      "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15",
                      "--", mirror["ssh"]])
-    days, added, removed = pull(remote, args.root / args.name, int(mirror.get("keep", 10)))
+    days, added, removed = pull(remote, args.root / args.name, int(mirror.get("keep", 25)))
     remote.close()
     print(f"{args.name}: {days} days updated, {added} files added, {removed} removed")
 

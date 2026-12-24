@@ -14,6 +14,7 @@ header('Cache-Control: no-store');
 require_once __DIR__ . '/admin-auth.php';
 require_once __DIR__ . '/educator-state.php';
 require_once __DIR__ . '/educator-scope.php';
+require_once __DIR__ . '/hidden-sounds.php';
 
 $helperStat = @lstat('/usr/local/sbin/avian-admin-control');
 $installationRecovery = !is_array($helperStat)
@@ -121,6 +122,28 @@ if ($menuAction === 'download-grant') {
     exit;
 }
 
+// Which sounds the site shows. The answer to a change is the new list.
+if ($menuAction === 'shown') {
+    avian_require_admin();
+    try {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+            avian_require_json_action();
+            $change = json_decode((string)file_get_contents('php://input', false, null, 0, 1024), true);
+            if (!is_array($change) || !is_string($change['sci'] ?? null) || !is_bool($change['shown'] ?? null)
+                || !in_array($change['sci'], array_column(avian_sound_list(), 'sci'), true)) {
+                avian_api_fail(400, 'unknown sound');
+            }
+            if (!avian_hidden_set($change['sci'], !$change['shown'])) {
+                avian_api_fail(503, 'The list could not be saved on this station.');
+            }
+        }
+        echo json_encode(['ok' => true, 'sounds' => avian_sound_list()], JSON_THROW_ON_ERROR);
+    } catch (Throwable $error) {
+        avian_api_fail(503, 'The list is unavailable.');
+    }
+    exit;
+}
+
 $adminState = avian_admin_state();
 $passwordRequired = avian_lan_admin_auth_required()
     || !avian_is_direct_local_request($_SERVER);
@@ -149,7 +172,7 @@ if (is_readable($cuts)) {
     }
 }
 
-// The four base items are in-app overlays. `native: true` tells the FE to
+// The base items are in-app overlays. `native: true` tells the FE to
 // route via `#admin=<section>` rather than opening a new window. We
 // deliberately don't link out to BirdNET-Pi's stock pages - those stay
 // reachable at /index.php, and the github link lives in the drawer
@@ -160,6 +183,7 @@ $items = [
         ['label' => 'system',   'href' => '/#admin=system',   'native' => true],
         ['label' => 'logs',     'href' => '/#admin=logs',     'native' => true],
         ['label' => 'tools',    'href' => '/#admin=tools',    'native' => true],
+        ['label' => "what\u{2019}s shown", 'href' => '/#admin=shown', 'native' => true, 'full' => true],
 ];
 if (!empty($educatorProfile['valid']) && !empty($educatorProfile['enabled'])) {
     $items[] = [

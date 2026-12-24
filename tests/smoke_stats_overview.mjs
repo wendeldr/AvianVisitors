@@ -46,6 +46,20 @@ assert.deepEqual(plain(page.sortBirds(birds, 'count').map((b) => b.com)), ['Robi
 assert.deepEqual(plain(page.sortBirds(birds, 'alpha').map((b) => b.com)), ['Junco', 'Robin']);
 assert.deepEqual(plain(page.sortBirds(birds, 'life').map((b) => b.com)), ['Junco', 'Robin']);
 
+// The comparison chart can follow one station; birds it has not heard go last.
+const order = (sort, side) => plain(page.sortBirds(birds, sort, side).map((b) => b.com));
+assert.deepEqual(order('count', 'milford'), ['Robin', 'Junco']);
+assert.deepEqual(order('life', 'milford'), ['Robin', 'Junco']);
+assert.deepEqual(order('life', 'vevay'), ['Junco', 'Robin']);
+const pressed = () => [...page.overviewVersus(data, birds).matchAll(/data-stats-side="(\w*)"[^>]*aria-pressed="true"/g)].map((m) => m[1]);
+assert.deepEqual(pressed(), ['']);
+saved['bird:statsSide'] = 'milford';
+assert.deepEqual(pressed(), ['milford']);
+assert.equal(page.versusSide(['vevay']), '', 'one station has no side to pick');
+saved['bird:statsSort:versus'] = 'alpha';
+assert.deepEqual(pressed(), []);
+delete saved['bird:statsSide']; delete saved['bird:statsSort:versus'];
+
 const boxes = page.overviewBoxes(data, birds);
 assert.deepEqual([...boxes.matchAll(/<b>(.*?)<\/b>/g)].map((m) => m[1]), ['19', '2', '1', '8 AM'],
   'a bird Milford already knew is not new overall');

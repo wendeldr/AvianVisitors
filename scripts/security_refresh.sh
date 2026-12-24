@@ -372,6 +372,12 @@ else
   install -d -o caddy -g caddy -m 0700 "$image_cache_dir"
 fi
 
+# Sounds the owner has hidden from the site, changed from the admin page.
+hidden_sounds=$auth_state_dir/hidden-sounds.txt
+if [ ! -e "$hidden_sounds" ] && [ ! -L "$hidden_sounds" ]; then
+  install -o caddy -g caddy -m 0644 /dev/null "$hidden_sounds"
+fi
+
 # Caddy and the station user may lock this inode, but only root can replace it.
 # It serializes asynchronous illustration workers with checkout updates.
 if [ ! -e "$generation_lock" ] && [ ! -L "$generation_lock" ]; then

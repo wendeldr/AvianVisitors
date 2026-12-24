@@ -10,7 +10,7 @@ On the **website station** (edit `User=` and the path in the service if your use
 ssh-keygen -t ed25519 -N '' -C avian-mirror -f ~/.ssh/avian_mirror
 sudo install -d -o "$USER" -g "$USER" -m 0755 /var/lib/avian-visitors/stations
 cat > /var/lib/avian-visitors/stations/stations.json <<'JSON'
-{"home": "milford", "mirrors": {"vevay": {"ssh": "you@other-station", "keep": 10}}}
+{"home": "milford", "mirrors": {"vevay": {"ssh": "you@other-station", "keep": 25}}}
 JSON
 sudo cp ~/BirdNET-Pi/avian/station-mirror/avian-station-mirror@.* /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -30,5 +30,6 @@ ssh -i ~/.ssh/avian_mirror you@other-station </dev/null
 sudo systemctl enable --now avian-station-mirror@vevay.timer
 ```
 
-`keep` is how many clips per species to copy. Station names are the `data-place`
+`keep` is how many clips per species to copy: that many of the newest and that many
+of the strongest. Station names are the `data-place`
 values of the switch in `avian/frontend/index.html`.

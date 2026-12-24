@@ -31,6 +31,7 @@ require_once __DIR__ . '/educator-scope.php';
 require_once __DIR__ . '/admin-auth.php';
 require_once __DIR__ . '/detection-correction.php';
 require_once __DIR__ . '/stations.php';
+require_once __DIR__ . '/hidden-sounds.php';
 
 // PHP resolves __DIR__ through symlinks to the realpath. This script
 // lives at $HOME/BirdNET-Pi/avian/api/birdnet-api.php (served via the
@@ -168,38 +169,58 @@ function usualTimes(SQLite3 $db, string $sci): array {
     return ['days' => (int)(one($db, "SELECT COUNT(DISTINCT Date) AS n $recent", [':sn' => $sci])['n'] ?? 0), 'slots' => $slots];
 }
 
-function nonBirdNames(): array {
-    $names = [];
-    $lines = @file(dirname(__DIR__) . '/nonbird.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    foreach ($lines ?: [] as $line) {
-        if ($line[0] === '#') continue;
-        $parts = explode('|', $line);
-        if (isset($parts[1]) && $parts[1] !== '') $names[] = $parts[1];
+/**
+ * The clips a bird's page lists: from each station its newest and its
+ * strongest, RECORDINGS_EACH of both. A clip can be in the two lists.
+ */
+const RECORDINGS_EACH = 25;
+function speciesRecordings(SQLite3 $db, string $sci, string $binding, callable $hasClip, array $names): array {
+    $found = [];
+    foreach (rows($db, "SELECT detection_id, Date AS d, Time AS t, File_Name AS file, Confidence AS conf, $binding AS binding "
+        . 'FROM detections d WHERE Sci_Name = :sn ORDER BY Date DESC, Time DESC', [':sn' => $sci]) as $row) {
+        if (!$hasClip($row)) continue;
+        $src = intdiv((int)$row['detection_id'], 1000000000000);
+        $found[$src][] = $row + ['place' => $names[$src]];
     }
-    return $names;
+    $newest = fn($a, $b) => [$b['d'], $b['t']] <=> [$a['d'], $a['t']];
+    $strongest = fn($a, $b) => ($b['conf'] <=> $a['conf']) ?: $newest($a, $b);
+    $lists = [];
+    foreach (['recent' => $newest, 'strongest' => $strongest] as $list => $order) {
+        $lists[$list] = [];
+        foreach ($found as $clips) {
+            usort($clips, $order);
+            array_push($lists[$list], ...array_slice($clips, 0, RECORDINGS_EACH));
+        }
+        usort($lists[$list], $order);
+    }
+    return $lists;
 }
-
 // Narrow the temp `detections` view/table (made by
-// educator_scope_detection_table) to birds or to non-birds, so every query
-// below sees only that kind.
-function applySpeciesKind(SQLite3 $db, string $kind, array $sources = []): void {
-    $db->exec('CREATE TEMP TABLE IF NOT EXISTS avian_nonbird(sci TEXT PRIMARY KEY)');
-    $db->exec('DELETE FROM temp.avian_nonbird');
-    $insert = $db->prepare('INSERT OR IGNORE INTO temp.avian_nonbird(sci) VALUES (:s)');
-    foreach (nonBirdNames() as $name) {
-        $insert->bindValue(':s', $name, SQLITE3_TEXT);
-        $insert->execute()->finalize();
-        $insert->reset();
+// educator_scope_detection_table) to birds or to non-birds, less whatever the
+// owner has hidden, so every query below sees only that. A null kind keeps both.
+function applySpeciesKind(SQLite3 $db, ?string $kind, array $sources): void {
+    $hidden = avian_hidden_sounds();
+    if ($kind === null && !$hidden && count($sources) === 1) return;
+    $tests = [];
+    foreach (['nonbird' => array_keys(avian_nonbird_labels()), 'hidden' => $hidden] as $table => $names) {
+        $db->exec("CREATE TEMP TABLE avian_$table(sci TEXT PRIMARY KEY)");
+        $insert = $db->prepare("INSERT OR IGNORE INTO temp.avian_$table(sci) VALUES (:s)");
+        foreach ($names as $name) {
+            $insert->bindValue(':s', $name, SQLITE3_TEXT);
+            $insert->execute()->finalize();
+            $insert->reset();
+        }
+        if ($table === 'nonbird' && $kind === null) continue;
+        $tests[] = 'Sci_Name ' . ($table === 'nonbird' && $kind === 'other' ? 'IN' : 'NOT IN')
+            . " (SELECT sci FROM temp.avian_$table)";
     }
-    $test = $kind === 'other' ? 'IN' : 'NOT IN';
+    $keep = implode(' AND ', $tests);
     $type = $db->querySingle("SELECT type FROM sqlite_temp_master WHERE name='detections' LIMIT 1");
     if ($type === 'view') {
         $db->exec('DROP VIEW temp.detections');
-        $db->exec('CREATE TEMP VIEW detections AS SELECT d.* FROM ' . avian_place_rows_sql($sources) . ' d '
-            . "WHERE d.Sci_Name $test (SELECT sci FROM temp.avian_nonbird)");
+        $db->exec('CREATE TEMP VIEW detections AS SELECT * FROM ' . avian_place_rows_sql($sources) . " WHERE $keep");
     } elseif ($type === 'table') {
-        $keep = $kind === 'other' ? 'NOT IN' : 'IN';
-        $db->exec("DELETE FROM temp.detections WHERE Sci_Name $keep (SELECT sci FROM temp.avian_nonbird)");
+        $db->exec("DELETE FROM temp.detections WHERE NOT ($keep)");
     }
 }
 
@@ -333,12 +354,7 @@ try {
     if (!$educatorScopeProbe) {
         educator_scope_detection_table($db, $educatorScope);
         // One species is looked up by name whatever its kind.
-        if ($action !== 'species') {
-            applySpeciesKind($db, $speciesKind, $places);
-        } elseif (count($places) > 1) {
-            $db->exec('DROP VIEW temp.detections');
-            $db->exec('CREATE TEMP VIEW detections AS SELECT * FROM ' . avian_place_rows_sql($places));
-        }
+        applySpeciesKind($db, $action === 'species' ? null : $speciesKind, $places);
     }
 } catch (Throwable $e) {
     if ($db instanceof SQLite3) {
@@ -562,35 +578,41 @@ switch ($action) {
         . "LIMIT ".$limit." OFFSET ".$offset,
           [':sn' => $sci]
         );
-        foreach ($detections as &$detection) {
+        $signed = function (array $detection) use ($correctionIdentity, $sci): array {
             if ($correctionIdentity && $detection['binding'] !== null) {
                 $detection['correction_key'] = detection_correction_key($correctionIdentity, $sci, $detection);
             }
             unset($detection['binding']);
-        }
-        unset($detection);
+            return $detection;
+        };
+        $detections = array_map($signed, $detections);
         // The nightly per-bird trim (MAX_FILES_SPECIES) deletes old clips but
         // keeps their detections, which the When heard chart still needs.
         // Mark each detection whose clip is gone so the Recordings list can
         // skip rows that would not play.
         if ($educatorScope === null && $detections) {
             $clips = [];
-            foreach ($detections as &$detection) {
+            $hasClip = function (array $detection) use (&$clips, $places): bool {
                 $day = (string)$detection['d'];
-                if (!isset($clips[$day])) {
-                    $clips[$day] = [];
-                    foreach ($places as $source) {
-                        $dayDir = $source['by_date'] . '/' . $day;
-                        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) || !is_dir($dayDir)) continue;
+                $src = intdiv((int)$detection['detection_id'], 1000000000000);
+                if (!isset($clips[$src][$day])) {
+                    $clips[$src][$day] = [];
+                    $dayDir = $places[$src]['by_date'] . '/' . $day;
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) && is_dir($dayDir)) {
                         foreach (scandir($dayDir) ?: [] as $sub) {
                             if ($sub === '' || $sub[0] === '.' || !is_dir("$dayDir/$sub")) continue;
-                            foreach (scandir("$dayDir/$sub") ?: [] as $name) $clips[$day][$name] = true;
+                            foreach (scandir("$dayDir/$sub") ?: [] as $name) $clips[$src][$day][$name] = true;
                         }
                     }
                 }
-                $detection['has_clip'] = isset($clips[$day][(string)$detection['file']]);
-            }
+                return isset($clips[$src][$day][(string)$detection['file']]);
+            };
+            foreach ($detections as &$detection) $detection['has_clip'] = $hasClip($detection);
             unset($detection);
+            if ($offset === 0) {
+                $recordings = array_map(fn($list) => array_map($signed, $list),
+                    speciesRecordings($db, $sci, $binding, $hasClip, avian_source_names($places)));
+            }
         }
         $summary = one($db,
           "SELECT Com_Name AS com, COUNT(*) AS total, MIN(Date||' '||Time) AS first_seen, "
@@ -602,6 +624,7 @@ switch ($action) {
             'sci' => $sci,
             'summary' => $summary,
             'detections' => $detections,
+            'recordings' => $recordings ?? null,
             'page' => ['limit' => $limit, 'offset' => $offset, 'returned' => count($detections)],
             'usual' => $educatorScope === null && $offset === 0 ? usualTimes($db, $sci) : null,
             'sun' => $educatorScope === null && $offset === 0 ? stationSunTimes($db, $places[0]['conf']) : null,
@@ -769,10 +792,7 @@ switch ($action) {
             $window = recentWindow($db, $hours, $ctx, $RESET_AT_MIDNIGHT, $educatorScope !== null);
             $maxDays = max(1, intdiv($hours, 24));
         }
-        $stations = avian_stations();
-        $names = $stations === null ? ['']
-            : (count($places) > 1 ? array_merge([$stations['home']], $stations['mirrors'])
-            : [$places[0]['home'] ? $stations['home'] : (string)$_GET['place']]);
+        $names = avian_source_names($places);
         $src = 'detection_id/1000000000000';
         $from = "FROM detections WHERE {$window['where']}";
         $minutes = $days = array_fill_keys($names, []);

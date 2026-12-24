@@ -3766,6 +3766,11 @@
     updateStatsDateNav();
   }
   function statsSort(chart) { return readLS('bird:statsSort:' + chart, 'count'); }
+  // Which station orders the comparison chart; '' is both added together.
+  function versusSide(names) {
+    var side = readLS('bird:statsSide', '');
+    return names.length > 1 && names.indexOf(side) >= 0 ? side : '';
+  }
   function stationName(name) { return name ? name.charAt(0).toUpperCase() + name.slice(1) : ''; }
   // Same order as the station buttons, whichever Pi is serving the page.
   function stationOrder(names) {
@@ -3802,11 +3807,13 @@
       return { sci: bird.sci, com: bird.com || bird.sci, hours: bird.hours, firsts: bird.first, first: first, counts: counts, total: total };
     });
   }
-  function sortBirds(birds, sort) {
+  function sortBirds(birds, sort, side) {
+    // Birds the chosen station has not heard in this window go last.
+    function first(bird) { return side ? (bird.counts[side] && bird.firsts[side]) || '' : bird.first; }
     return birds.slice().sort(function (a, b) {
       if (sort === 'alpha') return a.com.localeCompare(b.com);
-      if (sort === 'life') return b.first.localeCompare(a.first) || a.com.localeCompare(b.com);
-      return b.total - a.total || a.com.localeCompare(b.com);
+      if (sort === 'life') return first(b).localeCompare(first(a)) || a.com.localeCompare(b.com);
+      return (side ? b.counts[side] - a.counts[side] : 0) || b.total - a.total || a.com.localeCompare(b.com);
     });
   }
   function overviewBoxes(data, birds) {
@@ -3885,8 +3892,14 @@
     if (names.length < 2) return '<ol class="ov-versus ov-solo">' + birds.map(function (bird) {
       return '<li data-sci="' + escHtml(bird.sci) + '"><span class="ov-name">' + escHtml(bird.com) + '</span>' + side(bird, names[0]) + '</li>';
     }).join('') + '</ol>';
-    return '<div class="ov-sides" aria-hidden="true"><span data-station="' + names[0] + '">&larr; ' + stationName(names[0])
-      + '</span><span></span><span data-station="' + names[1] + '">' + stationName(names[1]) + ' &rarr;</span></div><ol class="ov-versus">'
+    // A-Z is the same whichever station is asked, so none is marked.
+    var chosen = statsSort('versus') === 'alpha' ? null : versusSide(names);
+    function pick(name, label) {
+      return '<button type="button" data-stats-side="' + name + '"' + (name ? ' data-station="' + name + '"' : '')
+        + ' aria-label="Sort by ' + (name ? stationName(name) : 'both stations') + '" aria-pressed="' + (chosen === name) + '">' + label + '</button>';
+    }
+    return '<div class="ov-sides" role="group" aria-label="Station to sort by">' + pick(names[0], '&larr; ' + stationName(names[0]))
+      + pick('', 'Both') + pick(names[1], stationName(names[1]) + ' &rarr;') + '</div><ol class="ov-versus">'
       + birds.map(function (bird) {
         return '<li data-sci="' + escHtml(bird.sci) + '">' + side(bird, names[0])
           + '<span class="ov-name">' + escHtml(bird.com) + '</span>' + side(bird, names[1]) + '</li>';
@@ -3924,7 +3937,7 @@
     document.getElementById('ovVersusTitle').textContent = two ? stationOrder(data.stations).map(stationName).join(' vs ') : 'Times heard';
     [['when', 'ovWhen', overviewWhen], ['versus', 'ovVersus', overviewVersus]].forEach(function (part) {
       var chart = part[0], sort = statsSort(chart);
-      var list = sortBirds(birds, sort);
+      var list = sortBirds(birds, sort, chart === 'versus' ? versusSide(data.stations) : '');
       document.getElementById(part[1]).innerHTML = part[2](data, statsShowAll[chart] ? list : list.slice(0, STATS_TOP));
       document.querySelectorAll('[data-stats-sort="' + chart + '"] button').forEach(function (button) {
         button.setAttribute('aria-current', button.dataset.sort === sort ? 'true' : 'false');
@@ -3961,7 +3974,15 @@
     host.addEventListener('click', function (ev) {
       var sort = ev.target.closest('[data-stats-sort] button');
       var more = ev.target.closest('[data-stats-more]');
-      if (sort) {
+      var side = ev.target.closest('[data-stats-side]');
+      if (side) {
+        var picked = side.dataset.statsSide;
+        writeLS('bird:statsSide', picked);
+        if (statsSort('versus') === 'alpha') writeLS('bird:statsSort:versus', 'count');
+        renderOverview();
+        // The buttons are redrawn with the chart.
+        host.querySelector('[data-stats-side="' + picked + '"]').focus({ preventScroll: true });
+      } else if (sort) {
         writeLS('bird:statsSort:' + sort.parentNode.dataset.statsSort, sort.dataset.sort);
         renderOverview();
       } else if (more) {
@@ -10553,6 +10574,49 @@
     });
   }
 
+  function showRecordings(listId, countId, dets, sci, scope) {
+    var list = document.getElementById(listId);
+    document.getElementById(countId).textContent = dets.length + (dets.length === 1 ? ' recording' : ' recordings');
+    list.closest('.postcard-recordings').classList.toggle('has-where', dets.some(function (d) { return d.place; }));
+    list.innerHTML = dets.length
+      ? dets.map(function (d) {
+        return '<li class="rec-row" data-file="' + escHtml(d.file || '') + '" data-date="' + escHtml(d.d || '')
+          + '" data-detection="' + adminAttr(educatorDetectionId(d.detection_id) || '')
+          + '" data-edu="' + adminAttr(scope || '')
+          // Every clip repeats from start to end until loop is switched off.
+          + '" data-loop-enabled="true" data-loop-initialized="true" data-loop-start="0" data-loop-end="1">'
+          + '<button class="rec-row-toggle" type="button" aria-expanded="false">'
+          + (d.place ? '<span class="where" data-station="' + escHtml(d.place) + '"><b>' + escHtml(stationName(d.place)) + '</b></span>' : '')
+          + '<span class="when"><b>' + fmtRecTime(d.d, d.t) + '</b></span>'
+          + '<span class="conf"><b>' + ((+d.conf || 0) * 100).toFixed(0) + '%</b></span>'
+          + '<span class="date-time"><b>' + fmtDateLine(d.d, d.t) + '</b></span>'
+          + '</button>'
+          + '<div class="rec-spectro" aria-hidden="true">'
+          + '<div class="rec-spectro-loading">Loading spectrogram...</div>'
+          + '<div class="rec-spectro-played"></div>'
+          + '<div class="rec-loop-region" aria-hidden="true"></div>'
+          + '<div class="rec-spectro-cursor"></div>'
+          + '<div class="rec-spectro-scrub" role="slider" aria-label="Scrub recording spectrogram" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"></div>'
+          + '<button class="rec-loop-handle" data-edge="start" type="button" role="slider" aria-label="Repeat section start" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="-1"></button>'
+          + '<button class="rec-loop-handle" data-edge="end" type="button" role="slider" aria-label="Repeat section end" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" tabindex="-1"></button>'
+          + '<div class="rec-player-controls">'
+          + '<button class="rec-player-toggle" type="button" aria-label="Play recording">' + ICON_PLAY + '</button>'
+          + '<span class="rec-player-time" aria-hidden="true">0:00 / --:--</span>'
+          + '<label class="rec-volume">' + ICON_VOLUME
+          + '<input type="range" min="-15" max="15" step="1" value="' + playbackVolume
+          + '" aria-label="Recording volume" aria-valuetext="' + volumeText(playbackVolume) + '"></label>'
+          + '<button class="rec-loop-toggle" type="button" aria-label="Stop repeating selected section" aria-pressed="true">' + ICON_LOOP + '<span>loop</span></button>'
+          + '</div>'
+          + '</div>'
+          + (/^[a-f0-9]{64}$/.test(d.correction_key || '') && educatorDetectionId(d.detection_id)
+            ? '<button type="button" class="rec-correct" data-key="' + d.correction_key
+              + '" data-sci="' + adminAttr(sci) + '">Mark incorrect</button>' : '')
+          + '</li>';
+      }).join('')
+      : '<li class="rec-empty">No recordings yet.</li>';
+    list.scrollTop = 0;
+  }
+
   function populatePostcard(
     sci,
     renderedScopeId,
@@ -10712,8 +10776,11 @@
     document.getElementById('modalDesc').classList.add('placeholder');
     var previousDistinctive = document.querySelector('.postcard-about .about-distinctive');
     if (previousDistinctive) previousDistinctive.remove();
+    showRecordings('modalRecordings', 'modalRecCount', []);
     document.getElementById('modalRecordings').innerHTML = '<li class="rec-empty">Loading recordings...</li>';
     document.getElementById('modalRecCount').textContent = '';
+    showRecordings('modalStrongest', 'modalStrongCount', []);
+    document.getElementById('modalStrongPanel').hidden = true;
     document.getElementById('modalCorrectionStatus').textContent = '';
     document.getElementById('modalWhenLine').textContent = 'Loading...';
     document.getElementById('modalWhenChart').innerHTML = '';
@@ -10778,44 +10845,14 @@
       if (rar === 'Rare') rarEl.classList.add('rare');
       var allDets = j.detections || [];
       // Old clips are trimmed nightly; their detections stay for When heard.
-      var dets = allDets.filter(function (d) { return d.has_clip !== false; });
-      document.getElementById('modalRecCount').textContent = dets.length + (dets.length === 1 ? ' recording' : ' recordings');
-      document.getElementById('modalRecordings').innerHTML = dets.length
-        ? dets.map(function (d) {
-          return '<li class="rec-row" data-file="' + escHtml(d.file || '') + '" data-date="' + escHtml(d.d || '')
-            + '" data-detection="' + adminAttr(educatorDetectionId(d.detection_id) || '')
-            + '" data-edu="' + adminAttr(speciesScope)
-            // Every clip repeats from start to end until loop is switched off.
-            + '" data-loop-enabled="true" data-loop-initialized="true" data-loop-start="0" data-loop-end="1">'
-            + '<button class="rec-row-toggle" type="button" aria-expanded="false">'
-            + '<span class="when"><b>' + fmtRecTime(d.d, d.t) + '</b></span>'
-            + '<span class="conf"><b>' + ((+d.conf || 0) * 100).toFixed(0) + '%</b></span>'
-            + '<span class="date-time"><b>' + fmtDateLine(d.d, d.t) + '</b></span>'
-            + '</button>'
-            + '<div class="rec-spectro" aria-hidden="true">'
-            + '<div class="rec-spectro-loading">Loading spectrogram...</div>'
-            + '<div class="rec-spectro-played"></div>'
-            + '<div class="rec-loop-region" aria-hidden="true"></div>'
-            + '<div class="rec-spectro-cursor"></div>'
-            + '<div class="rec-spectro-scrub" role="slider" aria-label="Scrub recording spectrogram" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"></div>'
-            + '<button class="rec-loop-handle" data-edge="start" type="button" role="slider" aria-label="Repeat section start" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="-1"></button>'
-            + '<button class="rec-loop-handle" data-edge="end" type="button" role="slider" aria-label="Repeat section end" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" tabindex="-1"></button>'
-            + '<div class="rec-player-controls">'
-            + '<button class="rec-player-toggle" type="button" aria-label="Play recording">' + ICON_PLAY + '</button>'
-            + '<span class="rec-player-time" aria-hidden="true">0:00 / --:--</span>'
-            + '<label class="rec-volume">' + ICON_VOLUME
-            + '<input type="range" min="-15" max="15" step="1" value="' + playbackVolume
-            + '" aria-label="Recording volume" aria-valuetext="' + volumeText(playbackVolume) + '"></label>'
-            + '<button class="rec-loop-toggle" type="button" aria-label="Stop repeating selected section" aria-pressed="true">' + ICON_LOOP + '<span>loop</span></button>'
-            + '</div>'
-            + '</div>'
-            + (/^[a-f0-9]{64}$/.test(d.correction_key || '') && educatorDetectionId(d.detection_id)
-              ? '<button type="button" class="rec-correct" data-key="' + d.correction_key
-                + '" data-sci="' + adminAttr(sci) + '">Mark incorrect</button>' : '')
-            + '</li>';
-        }).join('')
-        : '<li class="rec-empty">No recordings yet.</li>';
-      document.getElementById('modalRecordings').scrollTop = 0;
+      var lists = j.recordings || { recent: allDets.filter(function (d) { return d.has_clip !== false; }), strongest: [] };
+      showRecordings('modalRecordings', 'modalRecCount', lists.recent, sci, speciesScope);
+      showRecordings('modalStrongest', 'modalStrongCount', lists.strongest, sci, speciesScope);
+      // With few clips both lists hold the same ones, so one is enough.
+      var listed = lists.recent.map(function (d) { return d.detection_id; });
+      document.getElementById('modalStrongPanel').hidden = lists.strongest.every(function (d) {
+        return listed.indexOf(d.detection_id) !== -1;
+      });
       return whenHeardDetections(sci, allDets, speciesScope, speciesRequest).then(function (all) {
         if (contentRequest === POSTCARD_CONTENT_REQUEST) renderWhenHeard(all, j.usual, j.sun);
       });
@@ -13129,6 +13166,7 @@
     system: 'System',
     logs: 'Logs',
     tools: 'Tools',
+    shown: 'What\u2019s shown',
     educators: 'Educators',
   };
   function syncAdminTitlePin() {
@@ -13252,6 +13290,7 @@
     else if (section === 'system') renderAdminSystem();
     else if (section === 'logs') renderAdminLogs();
     else if (section === 'tools') renderAdminTools();
+    else if (section === 'shown') renderAdminShown();
     else if (section === 'educators') renderAdminEducators();
     else adminBody.innerHTML = adminUnreachableHtml('unknown admin section');
     if (section === 'educators' && educatorAdminRouteFocus) {
@@ -13303,6 +13342,7 @@
     adminEl.scrollTop = 0;
     adminEl.removeAttribute('data-admin-section');
     syncAdminTitlePin();
+    if (previousAdminSect === 'shown') redrawShownSounds();
     if (wasAdminOn) queueVisibleAtlasPack();
   }
 
@@ -14286,6 +14326,86 @@
     });
   }
 
+  // Which sounds the site shows, for everyone. A tap saves at once.
+  var shownSort = 'count', shownChanged = false;
+  function shownOrder(sounds, sort) {
+    return sounds.slice().sort(function (a, b) {
+      var names = a.com.localeCompare(b.com);
+      if (sort === 'alpha') return names;
+      return (sort === 'kind' && a.kind !== b.kind ? (a.kind === 'other' ? -1 : 1) : 0) || b.n - a.n || names;
+    });
+  }
+  // The pages behind the admin screen still hold what they last fetched.
+  function redrawShownSounds() {
+    if (!shownChanged) return;
+    shownChanged = false;
+    Object.keys(DATA).forEach(function (key) { DATA[key] = null; });
+    pollDrawn = {};
+    refreshAll(true);
+  }
+  function renderAdminShown() {
+    var sounds = [];
+    adminBody.innerHTML = '<div class="shown">'
+      + '<p class="shown-note">Uncheck a sound to hide it from the site for everyone. It is still recorded and counted, and comes back when you check it again.</p>'
+      + '<div class="shown-head"><div class="sort-row" role="group" aria-label="Sort this list"><span>Sort:</span>'
+      + '<button type="button" data-sort="count">Most heard</button><button type="button" data-sort="alpha">A&ndash;Z</button>'
+      + '<button type="button" data-sort="kind">Bird / other</button></div><span class="shown-state" role="status"></span></div>'
+      + '<ul class="shown-list">loading...</ul></div>';
+    var root = adminBody.firstChild;
+    var list = root.querySelector('.shown-list'), state = root.querySelector('.shown-state');
+    function count() {
+      var off = sounds.filter(function (sound) { return !sound.shown; }).length;
+      return off ? off + ' hidden' : 'Everything is shown';
+    }
+    function draw() {
+      root.querySelectorAll('[data-sort]').forEach(function (button) {
+        button.setAttribute('aria-current', button.dataset.sort === shownSort ? 'true' : 'false');
+      });
+      list.innerHTML = shownOrder(sounds, shownSort).map(function (sound) {
+        return '<li><label><input type="checkbox" data-sci="' + adminAttr(sound.sci) + '"' + (sound.shown ? ' checked' : '') + '>'
+          + '<span class="shown-name">' + adminEsc(sound.com) + '</span><small>' + (sound.kind === 'other' ? 'Other' : 'Bird')
+          + '</small><small class="shown-count">' + fmtN(sound.n) + '</small></label></li>';
+      }).join('');
+    }
+    function ask(options) {
+      return adminFetch('./avian/api/menu.php?action=shown', options || {}).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) {
+          if (!response.ok || !body.ok) throw new Error(body.error || 'The list is unavailable.');
+          sounds = body.sounds;
+        });
+      });
+    }
+    root.addEventListener('click', function (ev) {
+      var button = ev.target.closest('[data-sort]');
+      if (!button) return;
+      shownSort = button.dataset.sort;
+      draw();
+    });
+    list.addEventListener('change', function (ev) {
+      var box = ev.target;
+      box.disabled = true;
+      state.textContent = 'Saving...';
+      ask({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Avian-Action': '1' },
+        body: JSON.stringify({ sci: box.dataset.sci, shown: box.checked }),
+      }).then(function () {
+        shownChanged = true;
+        state.textContent = 'Saved \u00b7 ' + count();
+      }).catch(function (error) {
+        // Leaving the page drops the answer, not the change.
+        if (adminAuthCancelled(error)) { shownChanged = true; return; }
+        box.checked = !box.checked;
+        state.textContent = error.message;
+      }).then(function () {
+        box.disabled = false;
+        if (shownChanged && adminSect !== 'shown') redrawShownSounds();
+      });
+    });
+    ask().then(function () { draw(); state.textContent = count(); }).catch(function (error) {
+      if (!adminAuthCancelled(error)) list.textContent = error.message;
+    });
+  }
   function renderAdminLogs() {
     var unit = 'birdnet_recording', lines = 120, autoScroll = true;
     var sequence = 0;
@@ -15370,7 +15490,10 @@
     else trySource(0);
   }
 
-  var modalRecordings = document.getElementById('modalRecordings');
+  var recordingLists = [].slice.call(document.querySelectorAll('.postcard-recordings ol'));
+  function onRecordings(type, handler) {
+    recordingLists.forEach(function (list) { list.addEventListener(type, handler); });
+  }
   var correctingDetection = false;
   async function markRecordingIncorrect(button) {
     var row = button.closest('.rec-row');
@@ -15428,7 +15551,7 @@
         && adminAccessState === 'unlocked' && postcardModal.getAttribute('aria-hidden') === 'false') button.focus();
     }
   }
-  modalRecordings.addEventListener('click', function (ev) {
+  onRecordings('click', function (ev) {
     if (!ev.target.closest) return;
     var correct = ev.target.closest('.rec-correct');
     if (correct) { markRecordingIncorrect(correct); return; }
@@ -15450,10 +15573,10 @@
   });
 
   // One volume for all recordings; every open row shows the same setting.
-  modalRecordings.addEventListener('input', function (ev) {
+  onRecordings('input', function (ev) {
     if (!ev.target.matches || !ev.target.matches('.rec-volume input')) return;
     setPlaybackVolume(ev.target.value);
-    modalRecordings.querySelectorAll('.rec-volume input').forEach(function (slider) {
+    document.querySelectorAll('.postcard-recordings .rec-volume input').forEach(function (slider) {
       slider.value = String(playbackVolume);
       slider.setAttribute('aria-valuetext', volumeText(playbackVolume));
     });
@@ -15487,7 +15610,7 @@
       row.dataset.loopInitialized = 'true';
       syncLoopRegion(row);
     }
-    modalRecordings.addEventListener('pointerdown', function (ev) {
+    onRecordings('pointerdown', function (ev) {
       var handle = ev.target.closest && ev.target.closest('.rec-loop-handle');
       if (handle) {
         var loopRow = handle.closest('.rec-row');
@@ -15513,7 +15636,7 @@
     function finishPointer() { scrubDrag = null; loopDrag = null; }
     document.addEventListener('pointerup', finishPointer);
     document.addEventListener('pointercancel', finishPointer);
-    modalRecordings.addEventListener('keydown', function (ev) {
+    onRecordings('keydown', function (ev) {
       var scrub = ev.target.closest && ev.target.closest('.rec-spectro-scrub');
       var handle = ev.target.closest && ev.target.closest('.rec-loop-handle');
       if (!scrub && !handle) return;
@@ -15536,13 +15659,17 @@
   // Hidden audio should never surprise someone after the accordion or the
   // postcard closes. Mutations also cover a species swap replacing the list.
   var postcardRecordingsPanel = document.querySelector('.postcard-recordings');
-  if (postcardRecordingsPanel) postcardRecordingsPanel.addEventListener('toggle', function () {
-    if (!postcardRecordingsPanel.open && modalAudio && !modalAudio.paused) pauseModalAudio();
+  document.querySelectorAll('.postcard-recordings').forEach(function (panel) {
+    panel.addEventListener('toggle', function () {
+      if (!panel.open && panel.contains(modalRecBtn) && modalAudio && !modalAudio.paused) pauseModalAudio();
+    });
   });
   if (window.MutationObserver) {
-    new MutationObserver(function () {
-      if (modalRecBtn && !modalRecordings.contains(modalRecBtn)) stopModalAudio();
-    }).observe(modalRecordings, { childList: true });
+    recordingLists.forEach(function (list) {
+      new MutationObserver(function () {
+        if (modalRecBtn && !modalRecBtn.isConnected) stopModalAudio();
+      }).observe(list, { childList: true });
+    });
     var postcardShell = document.getElementById('postcard-modal');
     if (postcardShell) new MutationObserver(function () {
       if (postcardShell.getAttribute('aria-hidden') === 'true' && modalAudio) stopModalAudio();
@@ -16005,7 +16132,7 @@
     }
     document.body.classList.remove('postcard-open');
     if (postcardSlot) postcardSlot.replaceChildren();
-    ['modalCommon', 'modalSci', 'modalRecCount'].forEach(function (id) {
+    ['modalCommon', 'modalSci', 'modalRecCount', 'modalStrongCount'].forEach(function (id) {
       var node = document.getElementById(id);
       if (node) node.textContent = '';
     });
@@ -16020,8 +16147,10 @@
     }
     var distinctive = document.querySelector('.postcard-about .about-distinctive');
     if (distinctive) distinctive.remove();
-    var recordings = document.getElementById('modalRecordings');
-    if (recordings) recordings.replaceChildren();
+    ['modalRecordings', 'modalStrongest'].forEach(function (id) {
+      var list = document.getElementById(id);
+      if (list) list.replaceChildren();
+    });
     var image = document.getElementById('modalImg');
     if (image) {
       image.removeAttribute('src');

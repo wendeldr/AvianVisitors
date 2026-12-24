@@ -68,6 +68,14 @@ def test_pull_copies_rows_and_only_the_newest_clips(vevay, tmp_path):
     assert sync(vevay, mirror, keep=2) == (0, 0, 0)
 
 
+def test_pull_also_copies_the_strongest_clips(vevay, tmp_path):
+    names = [add(vevay, CARDINAL, f'08:{minute:02}:00', conf=conf)
+             for minute, conf in enumerate((0.75, 0.99, 0.8, 0.71, 0.72))]
+    mirror = tmp_path / 'mirror'
+    sync(vevay, mirror, keep=2)
+    assert {name for name in clips(mirror) if name.endswith('.mp3')} == {names[1], names[2], names[3], names[4]}
+
+
 def test_pull_follows_new_and_removed_detections(vevay, tmp_path):
     add(vevay, CARDINAL, '08:00:00')
     wrong = add(vevay, WREN, '08:01:00')
@@ -130,7 +138,7 @@ def site(vevay, tmp_path):
     lock.touch(mode=0o660)
     lock.chmod(0o660)
     env = {**os.environ, 'AVIAN_STATIONS_ROOT': str(stations), 'AV_EDUCATOR_LOCK_FILE': str(lock),
-           'AV_EDUCATOR_STORE_TEST_METADATA': '1', 'AV_EDUCATOR_STATE_TEST_METADATA': '1',
+           'AVIAN_HIDDEN_SOUNDS': str(tmp_path / 'hidden.txt'), 'AV_EDUCATOR_STORE_TEST_METADATA': '1', 'AV_EDUCATOR_STATE_TEST_METADATA': '1',
            'AV_EDUCATOR_STATE_FILE': str(tmp_path / 'educators.state'),
            'AV_EDUCATOR_MAINTENANCE_FILE': str(tmp_path / 'educators.maintenance')}
     run = ('$_GET = json_decode($argv[2], true); $_SERVER["REQUEST_METHOD"] = "GET"; register_shutdown_function('
@@ -190,6 +198,30 @@ def test_clips_come_from_the_picked_station(site):
         assert site('recording', sci=CARDINAL[0], place=place)[1].startswith(owners[0])
 
 
+def test_recordings_list_the_newest_and_strongest_of_each_station(vevay, site, tmp_path):
+    site.enable()
+    # Thirty newer, weaker clips push the first strong one out of the newest 25.
+    for minute in range(30):
+        add(vevay, CARDINAL, f'00:{minute + 1:02}:00', conf=0.7 + minute / 1000)
+    add(vevay, CARDINAL, '00:40:00', conf=0.99, clip=False)
+    sync(vevay, tmp_path / 'stations/vevay', keep=25)
+
+    def lists(place):
+        return json.loads(site('birdnet-api', action='species', sci=CARDINAL[0], place=place)[1])['recordings']
+
+    both = lists('all')
+    for name in ('recent', 'strongest'):
+        assert sorted({row['place'] for row in both[name]}) == ['milford', 'vevay']
+        assert sum(row['place'] == 'vevay' for row in both[name]) == 25, 'one station cannot crowd out the other'
+    times = [row['t'] for row in both['recent']]
+    assert times == sorted(times, reverse=True) and times[0] == '00:30:00', 'a clip that is gone is not listed'
+    strengths = [row['conf'] for row in both['strongest']]
+    assert strengths == sorted(strengths, reverse=True) and both['strongest'][0]['t'] == '00:00:02'
+    assert '00:00:02' not in times
+    assert {row['place'] for row in lists('vevay')['strongest']} == {'vevay'}
+    assert {row['place'] for row in lists('milford')['recent']} == {'milford'}
+
+
 def test_usual_times_count_days_per_slot_from_recent_months(vevay, site, tmp_path):
     site.enable()
     day = lambda ago: time.strftime('%Y-%m-%d', time.localtime(time.time() - ago * 86400))
@@ -227,3 +259,49 @@ def test_overview_keeps_each_stations_counts_apart(vevay, site, tmp_path):
     assert [bird['sci'] for bird in one['species']] == [WREN[0]]
     assert get(place='vevay')['stations'] == ['vevay'] and get(place='milford')['stations'] == ['milford']
     assert site('birdnet-api', action='overview', date='2020-13-01')[0] == 400
+
+
+def test_hidden_sounds_are_left_out_everywhere(vevay, site, tmp_path):
+    engine = ('Engine', 'Engine')
+    add(vevay, engine, '00:00:04')
+    sync(vevay, tmp_path / 'stations/vevay')
+    site.enable()
+    hidden = tmp_path / 'hidden.txt'
+    assert birds(site, place='all', kind='other') == {'Engine': 1}, 'a missing list hides nothing'
+    hidden.write_text(f'# a note\nEngine\n{CARDINAL[0]}\n')
+    assert birds(site, place='all', kind='other') == {}
+    assert birds(site, place='all') == {WREN[0]: 1}
+    assert birds(site) == {}
+    overview = json.loads(site('birdnet-api', action='overview', place='all', hours='24')[1])
+    assert [row['sci'] for row in overview['species']] == [WREN[0]]
+    assert json.loads(site('birdnet-api', action='species', sci=CARDINAL[0], place='all')[1])['detections'] == []
+    assert len(json.loads(site('birdnet-api', action='species', sci=WREN[0], place='all')[1])['detections']) == 1
+    hidden.write_text('')
+    assert birds(site, place='all') == {CARDINAL[0]: 2, WREN[0]: 1}
+
+
+def test_the_owner_changes_what_is_shown(vevay, site, tmp_path):
+    site.enable()
+    hidden = tmp_path / 'hidden.txt'
+    code = ('require $argv[1]; $set = json_decode($argv[2], true);'
+            '$saved = $set ? avian_hidden_set($set[0], $set[1]) : null;'
+            'echo json_encode([$saved, avian_sound_list()]);')
+    library = tmp_path / 'home/BirdNET-Pi/avian/api/hidden-sounds.php'
+
+    def change(*pair):
+        env = {**os.environ, 'AVIAN_STATIONS_ROOT': str(tmp_path / 'stations'), 'AVIAN_HIDDEN_SOUNDS': str(hidden)}
+        out = subprocess.run(['php', '-r', 'require $argv[3];' + code, str(library), json.dumps(pair),
+                              str(library.parent / 'educator-store.php')], capture_output=True, env=env, check=True).stdout
+        saved, sounds = json.loads(out)
+        return saved, {row['sci']: row for row in sounds}
+
+    assert change('Engine', True)[0] is False, 'without a file nothing is claimed to be saved'
+    hidden.touch()
+    saved, sounds = change('Human vocal', True)
+    assert saved and hidden.read_text() == 'Human vocal\n'
+    assert sounds['Human vocal'] == {'sci': 'Human vocal', 'com': 'Human vocal', 'kind': 'other', 'n': 0, 'shown': False}
+    assert sounds[CARDINAL[0]] == {'sci': CARDINAL[0], 'com': CARDINAL[1], 'kind': 'bird', 'n': 2, 'shown': True}
+    assert 'Acris gryllus' not in sounds, 'frogs never heard are not listed'
+    change('Engine', True)
+    assert change('Human vocal', False)[1]['Human vocal']['shown']
+    assert hidden.read_text() == 'Engine\n'

@@ -654,12 +654,12 @@ putenv('AV_REQUIRE_AUTH=0');
 $menuResponse = edu_endpoint($apiRoot . '/menu.php', [], $directServer);
 $menuJson = json_decode($menuResponse['out'], true);
 edu_check($menuResponse['status'] === 200
-    && count($menuJson['items'] ?? []) === 5
-    && ($menuJson['items'][4]['label'] ?? '') === 'educators'
-    && ($menuJson['items'][4]['full'] ?? false) === true
+    && count($menuJson['items'] ?? []) === 6
+    && ($menuJson['items'][5]['label'] ?? '') === 'educators'
+    && ($menuJson['items'][5]['full'] ?? false) === true
     && ($menuJson['auth']['direct_local'] ?? null) === true
     && !array_key_exists('educators', $menuJson),
-    'enabled direct menu adds one full-width fifth row and authoritative locality metadata');
+    'enabled direct menu adds one full-width last row and authoritative locality metadata');
 $birdActions = [];
 foreach ([
     'stats' => [],

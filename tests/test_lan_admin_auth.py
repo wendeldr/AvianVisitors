@@ -428,11 +428,11 @@ class LanAdminAuthStaticTests(unittest.TestCase):
         items = payload["items"]
         self.assertEqual(
             [item["label"] for item in items],
-            ["settings", "system", "logs", "tools"],
+            ["settings", "system", "logs", "tools", "what\u2019s shown"],
         )
         self.assertTrue(all(item["native"] is True for item in items))
-        self.assertTrue(all("full" not in item for item in items))
-        self.assertEqual(items[-1]["href"], "/#admin=tools")
+        self.assertTrue(all("full" not in item for item in items[:-1]))
+        self.assertEqual(items[-1]["href"], "/#admin=shown")
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable")
     def test_frontend_auth_runtime_suite(self):

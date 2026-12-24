@@ -28,6 +28,7 @@ function element() {
     setAttribute(key, value) { attributes.set(key, value); },
     getAttribute(key) { return key === 'src' ? this.src || null : attributes.get(key) ?? null; },
     removeAttribute(key) { attributes.delete(key); },
+    closest() { return element(); },
     classList: { toggle(value, on) { on ? classes.add(value) : classes.delete(value); }, contains(value) { return classes.has(value); }, add(value) { classes.add(value); }, remove(value) { classes.delete(value); } },
   };
 }
