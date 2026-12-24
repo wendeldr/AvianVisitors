@@ -33,7 +33,7 @@ const contexts = [];
 function Context() { contexts.push(this); }
 Context.prototype = {
   state: 'running', close() { this.closed = true; return Promise.resolve(); }, currentTime: 0, destination: {},
-  createMediaElementSource: node, createBiquadFilter: node, createDynamicsCompressor: node,
+  createBiquadFilter: node, createDynamicsCompressor: node,
   createGain() {
     const param = { value: 1, setTargetAtTime(value) { this.value = value; } };
     gains.push(param);
@@ -42,9 +42,11 @@ Context.prototype = {
 };
 const listeners = {};
 const document = { hidden: false, addEventListener(name, run) { listeners[name] = run; } };
-const player = { navigator: {}, document, window: { AudioContext: Context }, _decodedCache: {} };
+const clip = () => ({ paused: 0, attach: node, pause() { this.paused += 1; } });
+let hidden = 0;
+const player = { modalAudio: null, stopAtlasCardAudio() { hidden += 1; }, navigator: {}, document, window: { AudioContext: Context }, _decodedCache: {} };
 vm.runInNewContext(apt.slice(start, playerEnd), player);
-player.playLouder({}, 'a');
+player.playLouder(clip(), 'a');
 player.setPlaybackVolume(-6);
 near(gains[0].value, 0.501);
 player._decodedCache.a = { __louder: 10 };
@@ -53,7 +55,7 @@ near(gains[0].value, 5.01);
 player.setPlaybackVolume(99);
 near(gains[0].value, 56.2);
 player._decodedCache.b = { __louder: 2 };
-player.playLouder({}, 'b');
+player.playLouder(clip(), 'b');
 near(gains[1].value, 11.25);
 player.setPlaybackVolume(0);
 near(gains[1].value, 2);
@@ -66,10 +68,12 @@ assert.equal(player.louder.stale, false);
 document.hidden = true;
 listeners.visibilitychange();
 assert.equal(player.louder.stale, true);
-player.playLouder({}, 'c');
+assert.equal(hidden, 1, 'leaving the page stops a bird card');
+player.playLouder(clip(), 'c');
 assert.equal(player.louder.stale, false);
 contexts[2].state = 'interrupted';
 contexts[2].onstatechange();
+assert.equal(player.louder.audio.paused, 1, 'a call shows the clip as paused');
 assert.equal(player.louder.stale, true);
 player.stopLouder();
 assert.ok(contexts.every((context) => context.closed));

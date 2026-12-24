@@ -6252,7 +6252,7 @@
     atlasCardAudio = null;
     atlasCardAudioButton = null;
     if (audio) {
-      releaseClip(audio);
+      audio.pause();
       stopLouder();
     }
     if (btn) {
@@ -6278,58 +6278,45 @@
       var canvas = document.createElement('canvas');
       spectroWrap.appendChild(canvas);
       var aurl = card.dataset.audio;
-      if (_decodedCache[aurl]) {
-        paintSpectrogram(canvas, _decodedCache[aurl]);
-      } else {
-        var actx = getSpecCtx();
-        if (actx) {
-          fetch(aurl)
-            .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-            .then(function (b) { return actx.decodeAudioData(b); })
-            .then(function (buf) {
-              rememberDecoded(aurl, buf);
-              // Guard on document containment, not spectroWrap.contains:
-              // a 30s refreshAll() poll can rebuild the atlas and detach
-              // this card mid-decode. The detached wrap still "contains"
-              // its canvas, but a detached node measures 0x0, which would
-              // trap paintSpectrogram in its size-retry loop forever.
-              if (document.contains(canvas)) paintSpectrogram(canvas, buf);
-            })
-            .catch(function () { if (spectroWrap.contains(canvas)) spectroWrap.removeChild(canvas); });
-        } else {
-          spectroWrap.removeChild(canvas);
-        }
-      }
+      decodeClip(aurl, aurl)
+        .then(function (buf) {
+          // Guard on document containment, not spectroWrap.contains:
+          // a 30s refreshAll() poll can rebuild the atlas and detach
+          // this card mid-decode. The detached wrap still "contains"
+          // its canvas, but a detached node measures 0x0, which would
+          // trap paintSpectrogram in its size-retry loop forever.
+          if (document.contains(canvas)) paintSpectrogram(canvas, buf);
+        })
+        .catch(function () { if (spectroWrap.contains(canvas)) spectroWrap.removeChild(canvas); });
     }
     // Start audio.
-    var audio = new Audio(card.dataset.audio);
-    audio.addEventListener('canplay', function () {
-      if (atlasCardAudioButton !== btn || atlasCardAudio !== audio) return;
-      setAtlasCardButtonState(btn, 'playing');
-      card.setAttribute('data-playing', 'true');
-      audio.play();
-    });
-    // Progress bar on the spectrogram strip.
-    audio.addEventListener('timeupdate', function () {
-      if (atlasCardAudioButton !== btn || atlasCardAudio !== audio) return;
+    var audio = decodedClip(card.dataset.audio, card.dataset.audio);
+    function current() { return atlasCardAudioButton === btn && atlasCardAudio === audio; }
+    function showProgress() {
+      if (!current()) return;
       var pct = audio.duration ? (audio.currentTime / audio.duration * 100) : 0;
       if (spectroWrap) spectroWrap.style.setProperty('--prog', pct.toFixed(1) + '%');
+      requestAnimationFrame(showProgress);
+    }
+    audio.addEventListener('playing', function () {
+      if (!current() || card.getAttribute('data-playing')) return;
+      setAtlasCardButtonState(btn, 'playing');
+      card.setAttribute('data-playing', 'true');
+      showProgress();
     });
-    audio.addEventListener('ended', function () {
-      if (atlasCardAudioButton === btn && atlasCardAudio === audio) stopAtlasCardAudio();
-    });
-    audio.addEventListener('error', function () {
-      if (atlasCardAudioButton === btn && atlasCardAudio === audio) {
-        audioRelease(stopAtlasCardAudio);
-        setAtlasCardButtonState(btn, 'missing');
-        clearAtlasCardProgress(card);
-        atlasCardAudio = null;
-        atlasCardAudioButton = null;
-      }
+    ['pause', 'ended'].forEach(function (name) {
+      audio.addEventListener(name, function () { if (current()) stopAtlasCardAudio(); });
     });
     atlasCardAudio = audio;
     playLouder(audio, card.dataset.audio);
-    audio.load();
+    audio.play().catch(function () {
+      if (!current()) return;
+      audioRelease(stopAtlasCardAudio);
+      setAtlasCardButtonState(btn, 'missing');
+      clearAtlasCardProgress(card);
+      atlasCardAudio = null;
+      atlasCardAudioButton = null;
+    });
   }
   function wireAtlasCardAudio(grid) {
     if (!grid || grid.__atlasCardAudioWired) return;
@@ -10046,6 +10033,9 @@
         : Math.round(value * 100) + ' percent');
       handle.tabIndex = enabled ? 0 : -1;
     });
+    if (modalAudio && modalRow() === row) {
+      modalAudio.setLoop(enabled, bounds.start, bounds.end);
+    }
     if (button) {
       button.setAttribute('aria-pressed', enabled ? 'true' : 'false');
       button.setAttribute('aria-label', enabled ? 'Stop repeating selected section' : 'Repeat a selected section');
@@ -10090,13 +10080,6 @@
       if (!modalAudio || !modalRecBtn) { modalCursorRaf = null; return; }
       var row = modalRow();
       if (row && modalAudio.duration) {
-        if (row.dataset.loopEnabled === 'true') {
-          var bounds = loopBounds(row);
-          var endTime = bounds.end * modalAudio.duration;
-          if (modalAudio.currentTime >= endTime - .025) {
-            modalAudio.currentTime = bounds.start * modalAudio.duration;
-          }
-        }
         var pct = (modalAudio.currentTime / modalAudio.duration) * 100;
         setRecordingPosition(row, pct / 100);
       }
@@ -10114,7 +10097,7 @@
   // The cursor stays visible at its last position.
   function pauseModalAudio() {
     stopCursorLoop();
-    if (modalAudio) { try { modalAudio.pause(); } catch (e) { } }
+    if (modalAudio) modalAudio.pause();
     audioRelease(stopModalAudio);
     if (modalRecBtn) {
       setModalPlayState(modalRecBtn, false);
@@ -10126,7 +10109,7 @@
     audioRelease(stopModalAudio);
     stopCursorLoop();
     modalAudioToken += 1;
-    if (modalAudio) { var finished = modalAudio; modalAudio = null; releaseClip(finished); stopLouder(); }
+    if (modalAudio) { var finished = modalAudio; modalAudio = null; finished.pause(); stopLouder(); }
     if (modalRecBtn) {
       var prevRow = modalRow();
       if (prevRow) {
@@ -14842,6 +14825,147 @@
     _decodedCache[key] = buffer;
     if (louder && louder.key === key) louder.settle();
   }
+  // The picture and the player ask for the same clip, so share one download.
+  var _decoding = {};
+  function decodeClip(url, key) {
+    if (_decodedCache[key]) return Promise.resolve(_decodedCache[key]);
+    if (_decoding[key]) return _decoding[key];
+    var ctx = getSpecCtx();
+    if (!ctx) return Promise.reject(new Error('WebAudio not available'));
+    var work = fetch(url)
+      .then(function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.arrayBuffer();
+      })
+      .then(function (data) { return ctx.decodeAudioData(data); })
+      .then(function (buffer) {
+        rememberDecoded(key, buffer);
+        return buffer;
+      });
+    function finished() { if (_decoding[key] === work) delete _decoding[key]; }
+    _decoding[key] = work;
+    work.then(finished, finished);
+    return work;
+  }
+
+  // Plays the decoded clip that the picture was drawn from. An audio element
+  // that repeats a section in Safari drifts most of a second away from its own
+  // currentTime; here the sound, the repeat and the line share one clock.
+  // Works like an audio element, with only the parts the players use.
+  function decodedClip(url, key) {
+    var buffer = null, ctx = null, out = null, source = null, timer = 0, waiting = null;
+    var wanted = false, offset = 0, startedAt = 0;
+    var loop = false, loopFrom = 0, loopTo = 0;
+    var listeners = {};
+    function emit(name) { (listeners[name] || []).forEach(function (run) { run(); }); }
+    // Seconds into the clip. "heard" allows for the time sound takes to leave
+    // the speakers, where the browser reports it.
+    function position(heard) {
+      if (!source) return offset;
+      var late = heard ? ctx.outputLatency || ctx.baseLatency || 0 : 0;
+      var at = offset + Math.max(0, ctx.currentTime - startedAt - late);
+      if (loop && at >= loopTo) return loopFrom + (at - loopFrom) % (loopTo - loopFrom);
+      return Math.min(at, buffer.duration);
+    }
+    function silence() {
+      if (!source) return;
+      var old = source;
+      source = null;
+      old.onended = null;
+      try { old.stop(); } catch (e) { }
+      old.disconnect();
+    }
+    function settle(error) {
+      clearTimeout(timer);
+      var done = waiting;
+      waiting = null;
+      if (!done) return;
+      if (error) { wanted = false; done.reject(error); }
+      else done.resolve();
+    }
+    function begin() {
+      if (!wanted || !buffer || !out || source) return;
+      if (offset >= buffer.duration - .01) offset = loop ? loopFrom : 0;
+      var mine = source = ctx.createBufferSource();
+      mine.buffer = buffer;
+      mine.loop = loop;
+      mine.loopStart = loopFrom;
+      mine.loopEnd = loopTo;
+      mine.onended = function () {
+        if (source !== mine) return;
+        silence();
+        wanted = false;
+        offset = buffer.duration;
+        clip.ended = true;
+        emit('ended');
+      };
+      mine.connect(out);
+      startedAt = ctx.currentTime;
+      mine.start(0, offset);
+      clip.ended = false;
+      settle();
+      emit('playing');
+    }
+    function moveTo(seconds) {
+      silence();
+      offset = Math.max(0, Math.min(buffer ? buffer.duration : 0, seconds));
+      begin();
+    }
+    var clip = {
+      ended: false,
+      get duration() { return buffer ? buffer.duration : 0; },
+      get paused() { return !wanted; },
+      get currentTime() { return position(true); },
+      set currentTime(seconds) { moveTo(seconds); },
+      addEventListener: function (name, run) { (listeners[name] = listeners[name] || []).push(run); },
+      // Takes the ends as parts of the whole clip, 0 to 1.
+      setLoop: function (on, from, to) {
+        if (!buffer) return;
+        from *= buffer.duration;
+        to *= buffer.duration;
+        if (on === loop && from === loopFrom && to === loopTo) return;
+        var at = position(false);
+        loop = on; loopFrom = from; loopTo = to;
+        if (!source) return;
+        if (loop && at >= loopTo) { moveTo(loopFrom); return; }
+        // Carry on from here without a break in the sound.
+        offset = at;
+        startedAt = ctx.currentTime;
+        source.loopStart = loopFrom;
+        source.loopEnd = loopTo;
+        source.loop = loop;
+      },
+      // Called once the sound context is running; what it returns is played.
+      attach: function (context) {
+        ctx = context;
+        out = ctx.createGain();
+        begin();
+        return out;
+      },
+      play: function () {
+        wanted = true;
+        var started = new Promise(function (resolve, reject) { waiting = { resolve: resolve, reject: reject }; });
+        decodeClip(url, key).then(function (decoded) {
+          if (!buffer) {
+            buffer = decoded;
+            emit('loadedmetadata');
+          }
+          begin();
+          if (waiting) timer = setTimeout(function () { settle({ blocked: true }); }, 3000);
+        }).catch(settle);
+        return started;
+      },
+      pause: function () {
+        if (!wanted) return;
+        offset = position(true);
+        wanted = false;
+        silence();
+        settle();
+        emit('pause');
+      }
+    };
+    return clip;
+  }
 
   // Clips are saved as quietly as the mic heard them. Playback raises each one
   // to about the same level, without the low rumble, and holds back sudden
@@ -14886,21 +15010,19 @@
     old.nodes.forEach(function (node) { try { node.disconnect(); } catch (e) { } });
     try { old.ctx.close().catch(function () { }); } catch (e) { }
   }
-  // Let go of a finished clip's file, so an iPhone does not keep a player open
-  // for every clip heard since the page loaded.
-  function releaseClip(audio) {
-    try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch (e) { }
-  }
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && louder) louder.stale = true;
+    if (!document.hidden) return;
+    if (louder) louder.stale = true;
+    // Locking the phone or leaving for another app or tab stops the sound.
+    if (modalAudio && !modalAudio.paused) pauseModalAudio();
+    stopAtlasCardAudio();
   });
   // Called from the tap that starts a clip, which is when browsers allow sound.
-  // If Web Audio is not available the clip simply plays at its saved level.
   // Safari can leave a context silent while still calling it running, so each
   // clip gets its own instead of sharing one for as long as the page is open.
   function playLouder(audio, key) {
     var C = window.AudioContext || window.webkitAudioContext;
-    if (!C || !C.prototype.createMediaElementSource) return;
+    if (!C) return;
     // Otherwise an iPhone's silent switch would mute clips it used to play.
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { }
     if (louder && louder.audio !== audio) stopLouder();
@@ -14910,12 +15032,14 @@
     }
     var mine = louder, ctx = mine.ctx;
     ctx.onstatechange = function () {
-      if (mine.nodes.length && ctx.state !== 'running') mine.stale = true;
+      if (!mine.nodes.length || ctx.state === 'running') return;
+      mine.stale = true;
+      // A call only silences the clip, so show it as paused.
+      if (louder === mine) audio.pause();
     };
     function connect() {
       if (louder !== mine || mine.nodes.length || ctx.state !== 'running') return;
-      var source;
-      try { source = ctx.createMediaElementSource(audio); } catch (e) { return; }
+      var source = audio.attach(ctx);
       var low = ctx.createBiquadFilter(), lower = ctx.createBiquadFilter();
       [low, lower].forEach(function (filter) {
         filter.type = 'highpass';
@@ -14943,7 +15067,8 @@
         settled = true;
         if (!buffer.__louder) buffer.__louder = clipGain(buffer.getChannelData(0), buffer.sampleRate);
         boost = buffer.__louder;
-        mine.level();
+        // The clip has not started yet, so begin at the right level.
+        gain.gain.value = boost * Math.pow(10, playbackVolume / 20);
       };
       mine.settle();
     }
@@ -15077,8 +15202,6 @@
       win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT_SIZE - 1));
     }
 
-    // Choose a hop that lays exactly W columns over the whole clip.
-    var hop = Math.max(1, Math.floor((samples.length - FFT_SIZE) / Math.max(1, W - 1)));
     var real = new Float32Array(FFT_SIZE);
     var imag = new Float32Array(FFT_SIZE);
 
@@ -15112,9 +15235,11 @@
     energyMap.fill(rawMin);
     var magnitudeScale = Math.max(1, FFT_SIZE * .5);
     var processedColumns = 0;
-    for (var col = 0; col < W; col++) {
-      var start = col * hop;
-      if (start + FFT_SIZE > samples.length) break;
+    for (var col = 0; col < W && samples.length >= FFT_SIZE; col++) {
+      // Centre each column on its own moment, so the playback line crosses a
+      // sound when it is heard.
+      var start = Math.round((col + .5) / W * samples.length - FFT_SIZE / 2);
+      start = Math.max(0, Math.min(samples.length - FFT_SIZE, start));
       for (var s = 0; s < FFT_SIZE; s++) {
         real[s] = samples[start + s] * win[s];
         imag[s] = 0;
@@ -15239,21 +15364,6 @@
       }
     }
 
-    function decodeRecording(url, cacheKey) {
-      if (_decodedCache[cacheKey]) return Promise.resolve(_decodedCache[cacheKey]);
-      if (!ctx) return Promise.reject(new Error('WebAudio not available'));
-      return fetch(url)
-        .then(function (response) {
-          if (!response.ok) throw new Error('HTTP ' + response.status);
-          return response.arrayBuffer();
-        })
-        .then(function (buffer) { return ctx.decodeAudioData(buffer); })
-        .then(function (audioBuffer) {
-          rememberDecoded(cacheKey, audioBuffer);
-          return audioBuffer;
-        });
-    }
-
     function paintDecoded(audioBuffer) {
       paintSpectrogram(canvas, audioBuffer);
       done();
@@ -15313,9 +15423,7 @@
       return;
     }
     // Exact stored PNGs remain useful even when WebAudio is unavailable.
-    // Audio decoding checks the context only when that path is actually used.
-    var ctx = getSpecCtx();
-    decodeRecording(mediaApiUrl('recording', { file: file, detection: detection }, rowScope), mediaCacheKey)
+    decodeClip(mediaApiUrl('recording', { file: file, detection: detection }, rowScope), mediaCacheKey)
       .then(paintDecoded)
       .catch(function () {
         return paintStoredSpectrogram(mediaApiUrl('spectrogram', { file: file, detection: detection }, rowScope))
@@ -15339,15 +15447,12 @@
     }
   }
 
-  function recordingSources(row) {
-    var sources = [];
+  function recordingUrl(row) {
     var file = row.dataset.file || '';
-    if (file) {
-      var rowScope = validEducatorScopeKey(row.dataset.edu) ? row.dataset.edu : '';
-      var detection = rowScope ? educatorDetectionId(row.dataset.detection) : null;
-      sources.push(mediaApiUrl('recording', { file: file, detection: detection }, rowScope));
-    }
-    return sources;
+    if (!file) return '';
+    var rowScope = validEducatorScopeKey(row.dataset.edu) ? row.dataset.edu : '';
+    var detection = rowScope ? educatorDetectionId(row.dataset.detection) : null;
+    return mediaApiUrl('recording', { file: file, detection: detection }, rowScope);
   }
 
   function playModalRecording(row) {
@@ -15378,28 +15483,20 @@
       }
       audioClaim(stopModalAudio);
       playLouder(modalAudio, recordingCacheKey(row));
-      var resumePromise = modalAudio.play();
-      if (resumePromise && resumePromise.catch) {
-        resumePromise.catch(function () {
-          audioRelease(stopModalAudio);
-          setModalPlayState(button, false);
-        });
-      }
+      modalAudio.play().catch(pauseModalAudio);
       return;
     }
 
-    var sources = recordingSources(row);
+    var url = recordingUrl(row);
     stopModalAudio();
     modalRecBtn = button;
     button.disabled = false;
     button.removeAttribute('data-error');
-    var audio = new Audio();
+    var clipKey = recordingCacheKey(row);
+    var audio = decodedClip(url, clipKey);
     var token = ++modalAudioToken;
     modalAudio = audio;
-    audio.preload = 'metadata';
-    audio.__sourceIndex = -1;
-    audio.__sources = sources;
-    playLouder(audio, recordingCacheKey(row));
+    playLouder(audio, clipKey);
 
     function unavailable() {
       if (token !== modalAudioToken || audio !== modalAudio) return;
@@ -15412,31 +15509,6 @@
       var time = row.querySelector('.rec-player-time');
       if (time) time.textContent = 'unavailable';
     }
-    function trySource(index) {
-      if (token !== modalAudioToken || audio !== modalAudio) return;
-      if (index >= audio.__sources.length) {
-        unavailable();
-        return;
-      }
-      audio.__sourceIndex = index;
-      audio.src = audio.__sources[index];
-      audio.load();
-      audioClaim(stopModalAudio);
-      var playPromise;
-      try { playPromise = audio.play(); }
-      catch (error) { trySource(index + 1); return; }
-      if (playPromise && playPromise.catch) {
-        playPromise.catch(function (error) {
-          if (token !== modalAudioToken || audio !== modalAudio || audio.__sourceIndex !== index) return;
-          if (error && error.name === 'NotAllowedError') {
-            audioRelease(stopModalAudio);
-            setModalPlayState(button, false);
-            return;
-          }
-          trySource(index + 1);
-        });
-      }
-    }
 
     audio.addEventListener('loadedmetadata', function () {
       if (token !== modalAudioToken || audio !== modalAudio) return;
@@ -15447,9 +15519,7 @@
         var bounds = loopBounds(row);
         if (seek < bounds.start || seek >= bounds.end) seek = bounds.start;
       }
-      if (audio.duration) {
-        try { audio.currentTime = seek * audio.duration; } catch (error) {}
-      }
+      audio.currentTime = seek * audio.duration;
       setRecordingPosition(row, seek, seek > 0);
     });
     audio.addEventListener('playing', function () {
@@ -15465,28 +15535,19 @@
     });
     audio.addEventListener('ended', function () {
       if (token !== modalAudioToken || audio !== modalAudio) return;
-      if (row.dataset.loopEnabled === 'true' && audio.duration) {
-        audio.currentTime = loopBounds(row).start * audio.duration;
-        audio.play().catch(function () { pauseModalAudio(); });
-        return;
-      }
       setRecordingPosition(row, 1);
       setModalPlayState(button, false);
       stopCursorLoop();
       audioRelease(stopModalAudio);
     });
-    audio.addEventListener('error', function () {
+    if (!url) { unavailable(); return; }
+    audioClaim(stopModalAudio);
+    audio.play().catch(function (error) {
       if (token !== modalAudioToken || audio !== modalAudio) return;
-      var failedIndex = audio.__sourceIndex;
-      setTimeout(function () {
-        if (token === modalAudioToken && audio === modalAudio && audio.__sourceIndex === failedIndex) {
-          trySource(failedIndex + 1);
-        }
-      }, 0);
+      // Sound that has not been allowed yet can be tried again.
+      if (error && error.blocked) pauseModalAudio();
+      else unavailable();
     });
-
-    if (!sources.length) unavailable();
-    else trySource(0);
   }
 
   var recordingLists = [].slice.call(document.querySelectorAll('.postcard-recordings ol'));
@@ -15596,7 +15657,7 @@
       pct = clamp01(pct);
       setRecordingPosition(row, pct);
       if (modalRow() === row && modalAudio && modalAudio.duration) {
-        try { modalAudio.currentTime = pct * modalAudio.duration; } catch (error) {}
+        modalAudio.currentTime = pct * modalAudio.duration;
       }
     }
     function moveLoopEdge(row, edge, pct) {

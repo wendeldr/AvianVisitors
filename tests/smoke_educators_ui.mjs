@@ -1931,7 +1931,7 @@ assert.match(apt, /data-edu-generation=/, 'Atlas cards retain the dataset genera
 assert.match(functionSource('populatePostcard'), /renderedScopeId[\s\S]*speciesRequest = \{[\s\S]*scopeId: speciesScope,[\s\S]*generation: renderedScopeGeneration,[\s\S]*stateKey: renderedStateKey,[\s\S]*stateRevision: renderedStateRevision/,
   'postcards request the exact scope and generation carried by their source card');
 assert.match(apt, /data-detection=[\s\S]*data-edu=/, 'recording rows retain their postcard scope beside the exact detection ID');
-assert.match(functionSource('recordingSources'), /mediaApiUrl\('recording',[\s\S]*rowScope\)/,
+assert.match(functionSource('recordingUrl'), /mediaApiUrl\('recording',[\s\S]*rowScope\)/,
   'postcard audio remains bound to its rendered dataset if the current scope changes');
 const recordingContext = {
   validEducatorScopeKey(value) { return value === c1 || value === c2 || value === 'active'; },
@@ -1939,10 +1939,10 @@ const recordingContext = {
   mediaApiUrl(endpoint, params, scope) { return `${endpoint}:${params.detection}:${scope}`; },
 };
 vm.createContext(recordingContext);
-vm.runInContext(functionSource('recordingSources'), recordingContext);
-assert.deepEqual(JSON.parse(JSON.stringify(recordingContext.recordingSources({
+vm.runInContext(functionSource('recordingUrl'), recordingContext);
+assert.equal(recordingContext.recordingUrl({
   dataset: { file: 'bird.mp3', detection: '77', edu: c1 },
-}))), [`recording:77:${c1}`], 'a postcard opened before a scope change keeps its original exact media scope');
+}), `recording:77:${c1}`, 'a postcard opened before a scope change keeps its original exact media scope');
 
 assert.match(apt, /var liveAudioController = \(function/, 'drawer and Educators share one live player');
 assert.match(apt, /educator-audio\.php/, 'protected audio validates the Educators proxy path');

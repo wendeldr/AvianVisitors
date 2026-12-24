@@ -357,10 +357,10 @@ const retainedStampContext = {
     assert.equal(button, retainedStampButton);
     retainedStates.push(state);
   },
-  Audio: class {
-    addEventListener() {}
-    load() { retainedLoads += 1; }
-  },
+  decodedClip: () => ({
+    addEventListener() {},
+    play() { retainedLoads += 1; return Promise.resolve(); },
+  }),
 };
 vm.createContext(retainedStampContext);
 vm.runInContext(`
@@ -396,6 +396,7 @@ const raceCard = {
   dataset: { audio: '/avian/api/recording.php?sci=Race' },
   querySelector(selector) { return selector === '.spectro-wrap' ? raceSpectrogram : null; },
   setAttribute(name, value) { this.attrs[name] = String(value); },
+  getAttribute(name) { return this.attrs[name] || null; },
   removeAttribute(name) { delete this.attrs[name]; },
 };
 const raceButton = {
@@ -414,26 +415,24 @@ class RaceAudio {
     this.listeners = {};
     this.duration = 8;
     this.currentTime = 0;
-    this.loads = 0;
     this.pauses = 0;
     this.plays = 0;
     raceAudios.push(this);
   }
   addEventListener(type, listener) { this.listeners[type] = listener; }
   emit(type) { this.listeners[type](); }
-  load() { this.loads += 1; }
   pause() { this.pauses += 1; }
-  play() { this.plays += 1; }
+  play() { this.plays += 1; return Promise.resolve(); }
 }
 const raceContext = {
-  Audio: RaceAudio,
+  decodedClip: (source) => new RaceAudio(source),
+  requestAnimationFrame() {},
   ICON_PLAY: '<play>',
   ICON_PAUSE: '<pause>',
   _decodedCache: {},
   audioClaim() { raceClaims += 1; },
   playLouder() {},
   stopLouder() {},
-  releaseClip(audio) { audio.pause(); },
   audioRelease() { raceReleases += 1; },
   setTimeout() { return 1; },
 };
@@ -455,7 +454,7 @@ raceContext.activate(raceButton); // restart the same button as B
 const currentAudio = raceAudios[1];
 assert.equal(raceAudios.length, 2, 'same-button restart creates exactly Audio A and Audio B');
 assert.equal(staleAudio.pauses, 1, 'stopping the first click pauses Audio A');
-assert.equal(currentAudio.loads, 1, 'the restarted button loads Audio B');
+assert.equal(currentAudio.plays, 1, 'the restarted button plays Audio B');
 assert.equal(raceClaims, 2, 'only A and B claim the shared audio coordinator');
 
 const releasesBeforeStale = raceReleases;
@@ -463,11 +462,10 @@ const guardedStates = raceStates.length;
 raceProgress.setProperty('--prog', '17%');
 staleAudio.duration = 10;
 staleAudio.currentTime = 5;
-staleAudio.emit('canplay');
-staleAudio.emit('timeupdate');
+staleAudio.emit('playing');
+staleAudio.emit('pause');
 staleAudio.emit('ended');
-staleAudio.emit('error');
-assert.equal(staleAudio.plays, 0, 'stale Audio A canplay cannot start playback');
+assert.equal(raceCard.attrs['data-playing'], undefined, 'stale Audio A cannot publish playing state');
 assert.equal(raceProgress.getPropertyValue('--prog'), '17%', 'stale Audio A cannot move Audio B progress');
 assert.equal(raceReleases, releasesBeforeStale, 'stale Audio A cannot release Audio B');
 assert.equal(currentAudio.pauses, 0, 'stale Audio A ended cannot stop Audio B');
@@ -476,9 +474,7 @@ assert.equal(raceContext.atlasCardAudioButton, raceButton, 'stale Audio A cannot
 assert.equal(raceStates.length, guardedStates, 'stale Audio A cannot change the button state');
 
 currentAudio.currentTime = 2;
-currentAudio.emit('canplay');
-currentAudio.emit('timeupdate');
-assert.equal(currentAudio.plays, 1, 'current Audio B canplay starts playback');
+currentAudio.emit('playing');
 assert.equal(raceCard.attrs['data-playing'], 'true', 'current Audio B publishes playing state');
 assert.equal(raceProgress.getPropertyValue('--prog'), '25.0%', 'current Audio B updates progress');
 currentAudio.emit('ended');
@@ -509,7 +505,6 @@ const audioContext = {
   atlasCardAudioButton: audioButton,
   audioRelease() { releases += 1; },
   stopLouder() {},
-  releaseClip(audio) { audio.pause(); },
   setTimeout() { return 1; },
 };
 vm.createContext(audioContext);
